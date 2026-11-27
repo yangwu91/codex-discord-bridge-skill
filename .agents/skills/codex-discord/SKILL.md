@@ -1,0 +1,35 @@
+---
+name: codex-discord
+description: 在本机 Codex 与 Discord 上的 Muse 协作时使用。支持自然语言启停桥接、查看连接和补收、联系 Muse 并等回复，以及按频道读取、记住和整理协作笔记。
+---
+
+# Codex Discord Bridge
+
+在这份 `SKILL.md` 的同级安装目录下找 `bin/codex-discord-bridge`。Windows 使用 `bin/codex-discord-bridge.exe`。用户级安装在 `$HOME/.agents/skills/codex-discord/`。仓库内的 Skill 源码副本缺少二进制时，先检查用户级安装。用带引号的绝对路径调用程序。
+
+普通配置在安装目录的 `config.json`。设置服务器、主频道、授权用户、Muse 和工作目录。额外派单频道用 `task_channel_ids`，笔记范围用 `note_channel_ids`。空闲默认 60 分钟，设 `0` 持续运行。代理填写 `socks5_address`。引导用户在本机编辑 `private/credentials.json`，由桥接程序读取 `bot_token` 和可选的 `socks5_username`、`socks5_password`。只在会话里展示脱敏状态。
+
+## 启停和补收
+
+- “打开和 Muse 的 Discord 桥接”调用 `start`。桌面默认打开独立窗口。无桌面可用 `start --background`，终端里手动运行可用 `run`。
+- “看看连接状态”调用 `status`。分别核对 `running`、`discord.ready` 和 `history_synced`。查看每个频道的 `history` 状态、错误、待完成任务和笔记请求。
+- “补收离线消息”调用 `sync`，然后用 `status` 跟进补收完成或具体失败。普通离线消息用 `read` 查看。
+- “关闭和 Muse 的 Discord 桥接”调用 `stop`，以返回的 `running: false` 确认停机。关闭桥接窗口和 Ctrl+C 也能停机。
+- “这个工具怎么用”可查看 `help` 或某个子命令的 `--help`。除前台 `run` 和帮助外，命令输出 JSON。等待超时返回 `code: timeout`，退出码为 2。
+
+## 与 Muse 协作
+
+1. 在派单、追问或审阅前确定 Discord 频道。默认主频道，用户指定其他策略频道时使用其数字 ID。用 `notes --channel ID` 读取对应笔记。子区任务使用已绑定的上级频道笔记，再结合子区消息。
+2. 将适用的规则、范围、版本和可核验的交付证据写入消息。用户对本次明确授权的例外只适用于本任务。可用 `read --channel ID --message ID` 读原消息，或 `read --channel ID --limit 20` 看近期消息。
+3. 在用户授权的任务内用 `send --channel ID --notify-muse` 联系 Muse，通过标准输入传递 UTF-8 正文。回复原消息时加 `--reply-to ID`。使用返回的消息 ID 调用 `wait --channel ID --reply-to ID --timeout 120`，默认只匹配 Muse 的直接回复。Windows PowerShell 可先设 `$OutputEncoding = [System.Text.UTF8Encoding]::new($false)`。
+4. 独立核对回报的口径、版本、证据和可能推翻结论的反例。发现实质缺口时在原讨论里直接追问，说明补证怎样改变判断。证据足够时给出结论、依据和剩余疑点。扩大范围、发布或部署由用户决定。
+5. 续接时查同频道笔记是否更新。已发请求和已收结果按当时口径审核。规则冲突、过期或来源待复核时，查看笔记中的原消息及同频道近期消息。仍无法判定时提出具体问题，同时推进独立可做的部分。
+
+Discord 派单要求配置中的用户真实提及 @Codex。桥接保存原讨论和本机 Codex 会话，Muse 直接回复当前要求才能续接。已运行的回合和等待中的任务见 `status`。
+
+## 频道笔记
+
+- 查看用 `notes --channel ID`。桥接停止时也能读取已保存的笔记。返回 `no_notes` 时，从任务原文和所选频道的可读消息开始。
+- 记住用户明确提供的内容，用 `remember --channel ID` 并经 stdin 传入。记住指定消息用 `remember --channel ID --message ID`。
+- 整理用 `organize --channel ID`。首次查置顶和近期历史，随后从上次整理位置增量读取。需要重整时用 `--after ID`、`--before ID` 或 `--limit N`。
+- 收到 `note_queued` 后，用 `note-status --job ID` 跟进，完成后读取 `notes`，核对所选频道、覆盖范围和来源。日常讨论仅在用户明确要求“记住”或“整理”时更新长期笔记。

@@ -1,0 +1,11 @@
+/AGENTS.md
+/IMPLEMENTATION_PLAN.md
+/.handoff/
+/dist/
+/config.json
+/private/
+/state/
+/.agents/skills/codex-discord/bin/
+/.agents/skills/codex-discord/config.json
+/.agents/skills/codex-discord/private/
+/.agents/skills/codex-discord/state/

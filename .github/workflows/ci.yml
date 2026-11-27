@@ -1,0 +1,37 @@
+name: Build and verify
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: false
+      - run: go test ./...
+      - name: Build versioned executables and packages
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="$GITHUB_REF_NAME"
+          else
+            version="v0.0.0-dev.${GITHUB_SHA:0:12}"
+          fi
+          bash scripts/package.sh dist "$version"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codex-discord-bridge
+          if-no-files-found: error
+          path: |
+            dist/codex-discord-bridge-*
+            dist/SHA256SUMS

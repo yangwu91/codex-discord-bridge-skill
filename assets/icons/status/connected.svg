@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Connected</title>
+  <defs>
+    <clipPath id="bridge-clearance" clipPathUnits="userSpaceOnUse">
+      <path clip-rule="evenodd" d="M0 0H24V24H0ZM11.87 17.25a6.13 6.13 0 1 0 12.26 0a6.13 6.13 0 1 0 -12.26 0Z"/>
+    </clipPath>
+  </defs>
+  <g fill="#000">
+    <g clip-path="url(#bridge-clearance)">
+      <path transform="translate(.25 .5) scale(.87)" fill-rule="evenodd" d="M5.45 5.35C6.64 4.72 8 4.4 9.56 4.3L10.3 5.84C11.42 5.71 12.58 5.71 13.7 5.84L14.44 4.3C15.99 4.4 17.36 4.72 18.55 5.35C20.66 7.82 22.02 11.33 22.07 14.61C20.95 16.24 19.12 17.58 16.72 18.46H15.36V16.94C15.36 15.08 13.86 13.58 12 13.58S8.64 15.08 8.64 16.94V18.46H7.28C4.88 17.58 3.05 16.24 1.93 14.61C1.98 11.33 3.34 7.82 5.45 5.35ZM6.62 10.55a1.38 1.5 0 1 0 2.76 0a1.38 1.5 0 1 0-2.76 0ZM14.62 10.55a1.38 1.5 0 1 0 2.76 0a1.38 1.5 0 1 0-2.76 0Z"/>
+    </g>
+    <path fill-rule="evenodd" d="M13 17.25a5 5 0 1 0 10 0a5 5 0 1 0 -10 0ZM14.99 17.32l1.03-1.03 1.19 1.2 3.06-3.17 1.06 1.04-4.11 4.37Z"/>
+  </g>
+</svg>
