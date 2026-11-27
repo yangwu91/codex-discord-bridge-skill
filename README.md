@@ -6,6 +6,26 @@
 
 `$codex-discord` is a local Codex skill for reading, posting, and processing Discord channel messages. Use it in a Codex chat, or mention your bot in an authorized Discord channel to start a Codex task on your computer.
 
+## Set up with Codex
+
+Replace the server and channel placeholders, then paste this into a local Codex chat. The installer runs on the computer that will host the bridge.
+
+```text
+Install and set up the Codex Discord Bridge skill on this computer.
+Guide and release downloads: https://github.com/yangwu91/codex-discord-bridge-skill
+
+Discord server: [YOUR_SERVER_NAME]
+Discord channel: [YOUR_CHANNEL_NAME_OR_LINK]
+Bot name: Codex
+Avatar PNG: [OPTIONAL_LOCAL_FILE_PATH]
+
+1. Read the guide and identify this computer's platform. Download the matching installation package from the latest GitHub Release, verify it against SHA256SUMS, and run its installer. Keep any existing configuration, credentials, and state.
+2. Use my already signed-in browser. Confirm the exact server and channel in Discord, then open the Discord Developer Portal and create the app and bot. Set the bot's name and use the avatar file I provided, or use the project icon. Pause for me when Discord asks me to accept terms, complete verification, or select a file manually.
+3. Enable Message Content Intent. Use Guild Install with the bot scope to add the bot to my specified server. Confirm that the bot can view the specified channel, read its history, and send messages there. Grant channel permissions only where needed. Ask before any security-sensitive authorization and verify that Discord accepted the installation.
+4. Follow the guide's configuration step using the verified Discord IDs and an existing local workspace. Let me enter the bot token directly in the local credentials file. Keep the token out of the chat and command output. If credentials or a required ID are missing, finish installing the skill and tell me what is needed to connect.
+5. Once configured, start the bridge and check status and channel access. Report the installed skill path, bot name, server, and channel. Tell me how to use $codex-discord in a new Codex chat.
+```
+
 ## 1. Create a Discord bot
 
 1. Open the [Discord Developer Portal](https://discord.com/developers/applications) and choose **New Application**. Give it a name you can recognize in Discord, such as **Codex Bridge**.

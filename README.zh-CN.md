@@ -6,6 +6,26 @@
 
 `$codex-discord` 是一个本机 Codex 技能，可读取、发送和处理 Discord 频道消息。你可以在 Codex 对话里操作，也可以在授权的 Discord 频道提及 Bot，让 Codex 在你的电脑上处理任务。
 
+## 交给 Codex 安装
+
+把下面的服务器和频道占位替换成自己的，再复制到本机 Codex 对话。请在实际运行桥接的电脑上执行安装。
+
+```text
+请在这台电脑安装并配置 Codex Discord Bridge Skill。
+指南与发行包：https://github.com/yangwu91/codex-discord-bridge-skill
+
+Discord 服务器：[你的服务器名称]
+Discord 频道：[你的频道名称或链接]
+Bot 名称：Codex
+头像 PNG：[可选的本机文件路径]
+
+1. 阅读项目指南，识别这台电脑的平台。下载最新 GitHub Release 中匹配的安装包，按 SHA256SUMS 核对后运行安装器。保留已有配置、凭据和状态。
+2. 使用我已登录的本地浏览器。先在 Discord 核对指定的服务器和频道，再打开开发者后台创建应用和 Bot。设置 Bot 名称，使用我提供的头像，或者使用项目图标。遇到 Discord 要求接受条款、真人验证或手动选择文件时，请停下来交给我处理。
+3. 开启 Message Content Intent。使用 Guild Install 和 bot scope 把 Bot 加入我指定的服务器。核对它能查看指定频道、读取消息历史及发送消息，只在需要的频道补齐权限。需要授予敏感访问时先向我确认，并核对 Discord 的安装结果。
+4. 按指南填写配置，用核对过的 Discord ID 和已存在的本机工作区。Bot 令牌由我直接填进本机凭据文件，避免出现在聊天和命令输出里。如果凭据或必填 ID 缺失，先完成 Skill 安装，再告诉我连接还需要什么。
+5. 配置齐全后启动桥接，检查运行状态和频道访问。告诉我 Skill 安装路径、Bot 名称、服务器和频道，以及在新对话中如何调用 $codex-discord。
+```
+
 ## 1. 创建 Discord Bot
 
 1. 打开 [Discord 开发者后台](https://discord.com/developers/applications)，点击 **New Application**。起一个在 Discord 里容易认出的名字，例如 **Codex Bridge**。
