@@ -66,7 +66,7 @@ type Event struct {
 
 type Connection struct {
 	Ready bool   `json:"ready"`
-	Epoch uint64 `json:"-"`
+	Epoch uint64 `json:"connection_epoch,omitempty"`
 	Error string `json:"error,omitempty"`
 }
 

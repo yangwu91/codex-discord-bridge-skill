@@ -8,16 +8,20 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func launchWindow(_ context.Context, exe, home string) (bool, error) {
+func desktopAvailable() bool {
 	var session uint32
-	if err := windows.ProcessIdToSessionId(uint32(os.Getpid()), &session); err != nil || session == 0 {
-		return false, err
+	return windows.ProcessIdToSessionId(uint32(os.Getpid()), &session) == nil && session != 0
+}
+
+func launchTerminal(_ context.Context, exe string, args ...string) (bool, error) {
+	if !desktopAvailable() {
+		return false, nil
 	}
 	app, err := windows.UTF16PtrFromString(exe)
 	if err != nil {
 		return false, err
 	}
-	command, err := windows.UTF16PtrFromString(windows.ComposeCommandLine([]string{exe, "--home", home, "run"}))
+	command, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(append([]string{exe}, args...)))
 	if err != nil {
 		return false, err
 	}

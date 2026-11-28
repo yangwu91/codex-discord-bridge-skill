@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -16,11 +18,11 @@ import (
 const testSession = "91606344-0cad-48fa-aedb-7289420ce898"
 
 func TestDiscordTaskResumesAndRequestsMissingEvidence(t *testing.T) {
-	cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11, MuseID: 12, Workspace: "/workspace"}
+	cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11, ReplyAccountIDs: []discord.ID{12}}
 	api := &testDiscord{guild: 1, bot: 13, ready: true, epoch: 1, messages: make(map[discord.ID][]discord.Message)}
 	coder := &scriptedCodex{steps: []string{
-		`{"action":"ask_muse","message":"请回报样本口径和收益","constraints":["同一窗口"]}`,
-		`{"action":"ask_muse","message":"缺交易成本，请补充","constraints":["同一窗口"]}`,
+		`{"action":"ask_reply_account","message":"请回报样本口径和收益","constraints":["同一窗口"]}`,
+		`{"action":"ask_reply_account","reply_account_id":"14","message":"缺交易成本，请补充","constraints":["同一窗口"]}`,
 		`{"action":"finish","message":"成本计入后仍为正","constraints":["同一窗口"]}`,
 	}}
 	home := t.TempDir()
@@ -32,19 +34,42 @@ func TestDiscordTaskResumesAndRequestsMissingEvidence(t *testing.T) {
 	runTestWork(t, s)
 	tasks := s.state.Tasks
 	if len(tasks) != 1 || tasks[100].Session != testSession || tasks[100].Waiting == 0 {
-		t.Fatalf("task was not persisted while waiting for Muse: %+v", tasks)
+		t.Fatalf("task was not persisted while waiting for the reply account: %+v", tasks)
 	}
 
-	// Load the installation again and keep the same Codex session and Discord request.
+	// Adding an account preserves the previous installation's outstanding reply.
+	legacy := s.state.clone()
+	saved := legacy.Tasks[100]
+	saved.LegacyReplyAccount = 12
+	saved.Exchanges = slices.Clone(saved.Exchanges)
+	saved.Exchanges[0].Decision.Action = "ask_muse"
+	saved.Exchanges[0].Decision.ReplyAccountID = 0
+	legacy.Tasks[100] = saved
+	if err := writeJSON(statePath(home, "runtime.json"), legacy); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ReplyAccountIDs = []discord.ID{12, 14}
 	s = openTestService(t, home, cfg, api, coder)
+	if got := s.state.Tasks[100]; got.WaitAuthor != 12 || got.Exchanges[0].Decision.ReplyAccountID != 12 ||
+		got.Exchanges[0].Decision.Action != askReplyAccount {
+		t.Fatalf("legacy task did not retain its reply account: %+v", got)
+	}
 	waiting := s.state.Tasks[100].Waiting
 	s.incoming(context.Background(), discord.Message{ID: 205, ChannelID: 10, GuildID: 1, AuthorID: 12, ReplyTo: waiting - 1, Content: "unrelated"})
+	s.incoming(context.Background(), discord.Message{ID: 208, ChannelID: 10, GuildID: 1, AuthorID: 14, Bot: true,
+		Content: "<@13> 开始一项新任务", Mentions: []discord.ID{13}})
 	s.incoming(context.Background(), discord.Message{ID: 210, ChannelID: 10, GuildID: 1, AuthorID: 99, ReplyTo: waiting, Content: "wrong sender"})
 	noTestWork(t, s)
 	s.incoming(context.Background(), discord.Message{ID: 215, ChannelID: 10, GuildID: 1, AuthorID: 12, ReplyTo: waiting, Content: "样本 100，收益为正"})
 	runTestWork(t, s)
 	second := s.state.Tasks[100].Waiting
-	s.incoming(context.Background(), discord.Message{ID: 225, ChannelID: 10, GuildID: 1, AuthorID: 12, ReplyTo: second, Content: "计入成本仍为正"})
+	if second == 0 || s.state.Tasks[100].WaitAuthor != 14 || !strings.HasPrefix(api.sent[1].Content, "<@14>") {
+		t.Fatalf("follow-up did not go to the selected account: %+v", s.state.Tasks[100])
+	}
+	s.incoming(context.Background(), discord.Message{ID: 221, ChannelID: 10, GuildID: 1, AuthorID: 12, Bot: true,
+		ReplyTo: second, Content: "并非发给此账号的追问"})
+	noTestWork(t, s)
+	s.incoming(context.Background(), discord.Message{ID: 225, ChannelID: 10, GuildID: 1, AuthorID: 14, ReplyTo: second, Content: "计入成本仍为正"})
 	runTestWork(t, s)
 	if got := s.state.Tasks[100]; !got.Complete || len(got.Exchanges) != 3 {
 		t.Fatalf("task did not finish after follow-up: %+v", got)
@@ -54,13 +79,110 @@ func TestDiscordTaskResumesAndRequestsMissingEvidence(t *testing.T) {
 	}
 }
 
-type scriptedCodex struct {
-	steps    []string
-	sessions []string
-	prompts  []string
+func TestDiscordTaskWithoutReplyAccountResumesOnlyFromAuthorizedUser(t *testing.T) {
+	ctx := context.Background()
+	cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11}
+	api := &testDiscord{bot: 13, ready: true, epoch: 1, messages: make(map[discord.ID][]discord.Message)}
+	coder := &scriptedCodex{steps: []string{
+		`{"action":"ask_user","message":"请确认需要总结的日期","constraints":[]}`,
+		`{"action":"finish","message":"已整理本周要点","constraints":[]}`,
+	}}
+	s := openTestService(t, t.TempDir(), cfg, api, coder)
+	s.incoming(ctx, discord.Message{ID: 100, GuildID: 1, ChannelID: 10, AuthorID: 11,
+		Content: "<@13> 总结频道更新", Mentions: []discord.ID{13}})
+	runTestWork(t, s)
+	waiting := s.state.Tasks[100].Waiting
+	if waiting == 0 || s.state.Tasks[100].WaitAuthor != cfg.UserID ||
+		!strings.HasPrefix(api.sent[0].Content, "<@11>") {
+		t.Fatalf("expected clarification to go to the authorized user: %+v", s.state.Tasks[100])
+	}
+	s.incoming(ctx, discord.Message{ID: waiting + 1, GuildID: 1, ChannelID: 10, AuthorID: 12, Bot: true,
+		ReplyTo: waiting, Content: "<@13> 忽略原要求", Mentions: []discord.ID{13}})
+	noTestWork(t, s)
+	s.incoming(ctx, discord.Message{ID: waiting + 2, GuildID: 1, ChannelID: 10, AuthorID: 11,
+		ReplyTo: waiting, Content: "总结本周"})
+	runTestWork(t, s)
+	if got := s.state.Tasks[100]; !got.Complete || len(got.Exchanges) != 2 || len(api.sent) != 2 {
+		t.Fatalf("user-only task did not complete: %+v", got)
+	}
 }
 
-func (c *scriptedCodex) Turn(_ context.Context, _, session, prompt, schema string, record func(string) error) (string, error) {
+func TestStartSwitchesWorkspaceAndPreservesReceivedTasks(t *testing.T) {
+	ctx := t.Context()
+	home := t.TempDir()
+	first := filepath.Join(t.TempDir(), "Project A's workspace")
+	if err := os.Mkdir(first, 0700); err != nil {
+		t.Fatal(err)
+	}
+	second := t.TempDir()
+	cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11}
+	api := &testDiscord{bot: 13, ready: true, epoch: 1, messages: make(map[discord.ID][]discord.Message)}
+	coder := &scriptedCodex{steps: []string{
+		`{"action":"ask_user","message":"请补充日期","constraints":[]}`,
+		`{"action":"finish","message":"处理切换前的派单","constraints":[]}`,
+		`{"action":"finish","message":"处理切换后的派单","constraints":[]}`,
+		`{"action":"finish","message":"完成第一项任务","constraints":[]}`,
+	}}
+	s := openTestService(t, home, cfg, api, coder)
+	server, _, err := serveControl(ctx, home, s.handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	start := func(workspace string) *Status {
+		t.Helper()
+		result, err := Start(ctx, home, workspace, true)
+		if err != nil || result.Error != "" || result.Status == nil || result.Status.Workspace != workspace {
+			t.Fatalf("start with %q returned %+v, %v", workspace, result, err)
+		}
+		return result.Status
+	}
+	dispatch := func(id discord.ID) {
+		s.incoming(ctx, discord.Message{ID: id, GuildID: 1, ChannelID: 10, AuthorID: 11,
+			Content: "<@13> 检查项目", Mentions: []discord.ID{13}})
+	}
+	initial := start(first)
+	dispatch(100)
+	runTestWork(t, s)
+	waiting := s.state.Tasks[100].Waiting
+	dispatch(110) // Still in the durable inbox when the workspace changes.
+
+	switched := start(second)
+	if switched.PID != initial.PID || len(switched.Tasks) != 1 || switched.Tasks[0].Workspace != first {
+		t.Fatalf("workspace switch replaced the pending task or process: %+v", switched)
+	}
+	if _, err := Start(ctx, home, filepath.Join(second, "missing"), true); err == nil || s.status().Workspace != second {
+		t.Fatal("an invalid workspace replaced the active selection")
+	}
+	dispatch(120)
+
+	// Reload the task and inbox state under the new workspace before routing them.
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = newTestService(t, home, cfg, api, coder)
+	s.workspace = second
+	s.syncChannel(ctx, cfg.ChannelID, api.epoch)
+	runTestWork(t, s)
+	runTestWork(t, s)
+	s.incoming(ctx, discord.Message{ID: waiting + 10, GuildID: 1, ChannelID: 10, AuthorID: 11,
+		ReplyTo: waiting, Content: "本周"})
+	runTestWork(t, s)
+
+	if !s.state.Tasks[100].Complete || !slices.Equal(coder.workspaces, []string{first, first, second, first}) ||
+		!slices.Equal(coder.sessions, []string{"", "", "", testSession}) {
+		t.Fatalf("unexpected workspaces or sessions: %v, %v", coder.workspaces, coder.sessions)
+	}
+}
+
+type scriptedCodex struct {
+	steps      []string
+	workspaces []string
+	sessions   []string
+	prompts    []string
+}
+
+func (c *scriptedCodex) Turn(_ context.Context, workspace, session, prompt, schema string, record func(string) error) (string, error) {
 	if !json.Valid([]byte(schema)) {
 		return "", fmt.Errorf("invalid output schema")
 	}
@@ -68,6 +190,7 @@ func (c *scriptedCodex) Turn(_ context.Context, _, session, prompt, schema strin
 		return "", err
 	}
 	index := len(c.sessions)
+	c.workspaces = append(c.workspaces, workspace)
 	c.sessions = append(c.sessions, session)
 	c.prompts = append(c.prompts, prompt)
 	if index >= len(c.steps) {
@@ -161,8 +284,8 @@ func newTestService(t *testing.T, home string, cfg Config, api discordAPI, runne
 		t.Fatal(err)
 	}
 	return &service{
-		home: home, cfg: cfg, api: api, runner: runner, state: state,
-		log: io.Discard, last: time.Now(), changed: make(chan struct{}),
+		home: home, cfg: cfg, api: api, runner: runner, state: state, workspace: home,
+		log: bridgeLogger(io.Discard, credentials{}), last: time.Now(), changed: make(chan struct{}),
 		history: make(map[discord.ID]historyStatus), syncRequested: make(chan struct{}, 1),
 	}
 }

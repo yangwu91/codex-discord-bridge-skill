@@ -22,8 +22,8 @@ Avatar PNG: [OPTIONAL_LOCAL_FILE_PATH]
 1. Read the guide and identify this computer's platform. Download the matching installation package from the latest GitHub Release, verify it against SHA256SUMS, and run its installer. Keep any existing configuration, credentials, and state.
 2. Use my already signed-in browser. Confirm the exact server and channel in Discord, then open the Discord Developer Portal and create the app and bot. Set the bot's name and use the avatar file I provided, or use the project icon. Hand the page over if Discord asks me to sign in again, accept terms, complete verification, or select a file manually. Resume in the signed-in tab after I return control.
 3. Enable Message Content Intent. Use Guild Install with the bot scope to add the bot to my specified server. Ask before any security-sensitive authorization and verify that Discord accepted the installation. In the target channel's Permissions settings, add the bot as a member if the channel is private. Under Advanced Permissions, select the bot's own entry, allow View Channel, Read Message History, and Send Messages as needed, then save and verify the settings.
-4. Follow the guide's configuration step using the verified Discord IDs and an existing local workspace. Let me enter the bot token directly in the local credentials file. Keep the token out of the chat and command output. If credentials or a required ID are missing, finish installing the skill and tell me what is needed to connect.
-5. Once configured, start the bridge and check status and channel access. Report the installed skill path, bot name, server, and channel. Tell me how to use $codex-discord in a new Codex chat.
+4. Follow the guide's configuration step using the verified Discord IDs. Leave the reply account list empty unless I specify accounts. Let me enter the bot token directly in the local credentials file. Keep the token out of the chat and command output. If credentials or a required ID are missing, finish installing the skill and tell me what is needed to connect.
+5. Once configured, start the bridge with this Codex chat's workspace and check status and channel access. Report the installed skill path, bot name, server, and channel. Tell me how to use $codex-discord in a new Codex chat.
 ```
 
 ## 1. Create a Discord bot
@@ -50,23 +50,24 @@ Download and extract the package for your platform. [GitHub Releases](https://gi
 | Windows x64 | `windows-amd64` and `.zip` | `powershell -NoProfile -File .\install.ps1` |
 | Linux x64 | `linux-amd64` and `.tar.gz` | `bash ./install.sh` |
 
-The installer puts the skill and the prebuilt bridge in `$HOME/.agents/skills/codex-discord/`. To update, stop the bridge and run the installer from the new package. Your configuration, credentials, and channel state are kept. [Codex skill locations](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
+The installer puts the skill and the prebuilt bridge in `$HOME/.agents/skills/codex-discord/`. To update, select **Quit** or run `quit`, close any log windows, and run the installer from the new package. For older builds, use `stop`. The installer preserves your configuration, credentials, and channel state. [Codex skill locations](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
 
 ## 4. Configure the connection
 
-In Discord's user settings, enable **Developer Mode**. Use **Copy Server ID**, **Copy Channel ID**, and **Copy User ID** in the right-click menus. Copy the server and target text channel IDs, your own user ID for dispatching tasks, and the ID of a separate server member for follow-up replies. That member can be a person or another bot. This release requires all four IDs. [How to copy Discord IDs](https://support.discord.com/hc/en-us/articles/206346498-Where-can-I-find-my-User-Server-Message-ID)
+In Discord's user settings, enable **Developer Mode**. Use **Copy Server ID**, **Copy Channel ID**, and **Copy User ID** in the right-click menus. Copy the server ID, the target text channel ID, and your own user ID for dispatching tasks. [How to copy Discord IDs](https://support.discord.com/hc/en-us/articles/206346498-Where-can-I-find-my-User-Server-Message-ID)
 
-Edit `config.json` in the installed skill directory. Replace each placeholder. Choose an existing absolute path for `workspace`, such as `/Users/you/projects/my-project` or `C:/Work/my-project`.
+Edit `config.json` in the installed skill directory and replace each placeholder. For an older installation package, follow the configuration example bundled with it.
 
 ```json
 {
   "guild_id": "SERVER_ID",
   "channel_id": "CHANNEL_ID",
   "user_id": "YOUR_USER_ID",
-  "muse_id": "REPLY_ACCOUNT_ID",
-  "workspace": "/absolute/path/to/your/project"
+  "reply_account_ids": []
 }
 ```
+
+Leave `reply_account_ids` as `[]` or omit it for normal use. Add the IDs of any Discord members or bots you want Codex to consult. Each follow-up is addressed to one account, which can continue that task by replying directly to the follow-up message. New tasks are started by the authorized user.
 
 Create `private/credentials.json` inside the skill directory and paste the bot token there on your machine.
 
@@ -80,7 +81,7 @@ Run `codex login` on the bridge machine for tasks started from Discord and for c
 
 ## 5. Start the bridge and use it
 
-In a new Codex chat, select `$codex-discord` and try these requests.
+In a Codex chat in the project you want to use, select `$codex-discord` and try these requests.
 
 - “Start the Discord bridge and show the connection status.”
 - “Read the latest 10 messages in my configured Discord channel.”
@@ -88,9 +89,15 @@ In a new Codex chat, select `$codex-discord` and try these requests.
 - “Show the notes for this Discord channel.”
 - “Stop the Discord bridge.”
 
-You can also start a task from Discord. In the configured channel, use the authorized account to select your bot from the `@` mention picker and send a request such as “Review the details in this message and give me a short summary.” The bridge runs a local Codex session in the configured workspace and posts its response in the same Discord discussion. Use Discord's **Reply** action to answer a follow-up request.
+In the configured Discord channel, use the authorized account to select your bot from the `@` mention picker and send a request. The bridge starts a local Codex session in the workspace of the chat that last started it and posts back in the same discussion. To switch the workspace for newly received tasks, ask the skill to start the bridge from a chat in another project. Tasks already received keep their original workspace. Use Discord's **Reply** action on a follow-up to continue its session.
 
-A desktop start normally opens a dedicated terminal window. Close it, press Ctrl+C, or ask the skill to stop. For a headless session, call the bridge executable with `start --background`. The bridge normally stops after 60 minutes of inactivity. Set `idle_timeout_minutes` to `0` to keep it running until you stop it.
+On macOS, the bridge adds an icon to the menu bar. On Windows, look in the taskbar notification area or its overflow menu. Open the icon menu to **Connect** in the last selected workspace, **Stop** the connection, **Show Terminal** for live logs, **About** for the build version, or **Check for Updates** to open the latest GitHub release. Choose **Quit** to stop the bridge and remove the icon. The icon shows connecting, connected, reconnecting, catching-up, and stopped states.
+
+On a Linux desktop, the bridge opens a terminal with live logs. It tries GNOME Terminal, Konsole, Xfce Terminal, and xterm. Close the bridge terminal or press Ctrl+C to stop. On any platform, use `start --background` for a headless session. The connection normally stops after 60 minutes of inactivity. Set `idle_timeout_minutes` to `0` for an indefinite connection.
+
+The local log includes timestamps, message previews, workspace paths, Codex tool activity, sent replies, and history recovery. Bridge credentials are redacted. **Show Terminal** opens a log viewer, and closing the viewer ends that view.
+
+When you use the executable directly, `start` and `run` use the shell's current directory by default. Use `--workspace "path to project"` to select a directory explicitly.
 
 ## Command line and troubleshooting
 
@@ -99,6 +106,8 @@ From the installed skill directory, run `./bin/codex-discord-bridge status` on m
 | What you want to do | Command or setting |
 | --- | --- |
 | Check the bot connection | Run `status`. Look for `discord.ready` set to `true`. |
+| Check where tasks run | Run `status` and check `workspace`. Pending tasks also show their own workspace. |
+| View the log | Run `logs --lines 100` for recent entries or `logs --follow` for a live view. |
 | Read or post a message | Run `read --limit 10` or pass the text to `send` on standard input. |
 | Recover messages after a disconnect | Run `sync`, then check `history_synced` and the individual channel results in `status`. |
 | Check why a connection failed | Read `state/bridge.log` and check the token, Message Content Intent, and any configured proxy. |

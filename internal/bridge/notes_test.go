@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,12 +14,13 @@ import (
 
 func TestNotesRecoverByChannelAndPreserveProgressOnReadFailure(t *testing.T) {
 	ctx := context.Background()
-	cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11, MuseID: 12, Workspace: "/workspace", NoteChannels: []discord.ID{10, 20}}
+	cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11, NoteChannels: []discord.ID{10, 20}}
 	api := &testDiscord{
 		bot: 13, ready: true, epoch: 1, messages: make(map[discord.ID][]discord.Message), names: map[discord.ID]string{10: "minutes", 20: "hours"},
 	}
 	coder := &scriptedCodex{}
-	s := newTestService(t, t.TempDir(), cfg, api, coder)
+	originalWorkspace := t.TempDir()
+	s := newTestService(t, originalWorkspace, cfg, api, coder)
 	s.startedAt = time.Now().Add(-time.Minute)
 	base := s.firstID()
 	user := func(id, ch discord.ID, text string) discord.Message {
@@ -35,8 +37,14 @@ func TestNotesRecoverByChannelAndPreserveProgressOnReadFailure(t *testing.T) {
 	s.incoming(ctx, user(base+7, 10, "刚才只是提到了记住或整理"))
 	s.syncChannel(ctx, 10, api.epoch)
 	s.syncChannel(ctx, 20, api.epoch)
+	if changed := s.setWorkspace(t.TempDir()); changed.Error != "" {
+		t.Fatal(changed.Error)
+	}
 	runTestNote(t, s)
 	runTestNote(t, s)
+	if !slices.Equal(coder.workspaces, []string{originalWorkspace, originalWorkspace}) {
+		t.Fatalf("queued note requests switched workspaces: %v", coder.workspaces)
+	}
 	noTestWork(t, s)
 	if len(s.state.Notes) != 2 || len(api.sent) != 2 || len(s.state.Tasks) != 0 {
 		t.Fatalf("notes were misrouted or replayed: %+v", s.status())

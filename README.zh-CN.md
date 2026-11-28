@@ -22,8 +22,8 @@ Bot 名称：Codex
 1. 阅读项目指南，识别这台电脑的平台。下载最新 GitHub Release 中匹配的安装包，按 SHA256SUMS 核对后运行安装器。保留已有配置、凭据和状态。
 2. 使用我已登录的本地浏览器。先在 Discord 核对指定的服务器和频道，再打开开发者后台创建应用和 Bot。设置 Bot 名称，使用我提供的头像，或者使用项目图标。遇到 Discord 要求重新登录、接受条款、真人验证或手动选择文件时，请把页面交给我。等我归还控制后，在已登录的标签页继续。
 3. 开启 Message Content Intent。使用 Guild Install 和 bot scope 把 Bot 加入我指定的服务器。需要授予敏感访问时先向我确认，并核对 Discord 的安装结果。在目标频道的「权限」页，如果是私密频道，先把 Bot 添加为成员。在「高级权限」选中 Bot 自己的条目，按需允许查看频道、读取消息历史和发送消息，保存后核对。
-4. 按指南填写配置，用核对过的 Discord ID 和已存在的本机工作区。Bot 令牌由我直接填进本机凭据文件，避免出现在聊天和命令输出里。如果凭据或必填 ID 缺失，先完成 Skill 安装，再告诉我连接还需要什么。
-5. 配置齐全后启动桥接，检查运行状态和频道访问。告诉我 Skill 安装路径、Bot 名称、服务器和频道，以及在新对话中如何调用 $codex-discord。
+4. 按指南用核对过的 Discord ID 填写配置。回复账号列表默认留空，只有我指定账号时才填写。Bot 令牌由我直接填进本机凭据文件，避免出现在聊天和命令输出里。如果凭据或必填 ID 缺失，先完成 Skill 安装，再告诉我连接还需要什么。
+5. 配置齐全后，用当前 Codex 对话的工作区启动桥接，检查运行状态和频道访问。告诉我 Skill 安装路径、Bot 名称、服务器和频道，以及在新对话中如何调用 $codex-discord。
 ```
 
 ## 1. 创建 Discord Bot
@@ -50,23 +50,24 @@ Bot 名称：Codex
 | Windows x64 | `windows-amd64` 和 `.zip` | `powershell -NoProfile -File .\install.ps1` |
 | Linux x64 | `linux-amd64` 和 `.tar.gz` | `bash ./install.sh` |
 
-安装器会把 Skill 和预编译程序装到 `$HOME/.agents/skills/codex-discord/`。更新时先停桥接，再跑新版安装器，配置、凭据和频道状态会保留。[Codex 技能安装位置](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
+安装器会把 Skill 和预编译程序装到 `$HOME/.agents/skills/codex-discord/`。更新前从状态图标选择 **Quit** 或运行 `quit`，关闭日志窗口，再运行新版安装器。旧版用 `stop` 停机。安装器会保留配置、凭据和频道状态。[Codex 技能安装位置](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
 
 ## 4. 配置连接
 
-在 Discord 用户设置中开启**开发者模式**。通过右键菜单的**复制服务器 ID**、**复制频道 ID** 和**复制用户 ID** 获取数字 ID。需要填写服务器、目标文字频道、你自己的用户 ID，以及接收追问并回复的账号 ID。回复账号可以选同一服务器内的另一个用户或 Bot。当前版本启动需要这四项 ID。[Discord 官方 ID 复制说明](https://support.discord.com/hc/en-us/articles/206346498-Where-can-I-find-my-User-Server-Message-ID)
+在 Discord 用户设置中开启**开发者模式**。通过右键菜单的**复制服务器 ID**、**复制频道 ID** 和**复制用户 ID** 获取服务器、目标文字频道和你自己的用户 ID。[Discord 官方 ID 复制说明](https://support.discord.com/hc/en-us/articles/206346498-Where-can-I-find-my-User-Server-Message-ID)
 
-编辑 Skill 安装目录里的 `config.json`，替换所有占位值。`workspace` 填写已存在的本机项目绝对路径，例如 `/Users/you/projects/my-project` 或 `C:/Work/my-project`。
+编辑 Skill 安装目录里的 `config.json`，替换所有占位值。如果使用旧版安装包，请参照该版本自带的配置样例。
 
 ```json
 {
   "guild_id": "服务器的数字ID",
   "channel_id": "频道的数字ID",
   "user_id": "你的Discord用户ID",
-  "muse_id": "回复账号的数字ID",
-  "workspace": "/absolute/path/to/your/project"
+  "reply_account_ids": []
 }
 ```
+
+`reply_account_ids` 默认是 `[]`，也可以省略。需要 Codex 向指定的 Discord 成员或 Bot 追问时，把这些账号的 ID 加到列表。每次追问发给一个账号，由该账号直接回复这条消息续接任务。新任务由授权用户发起。
 
 在 Skill 目录里创建 `private/credentials.json`，在本机编辑器里把 Bot 令牌填进去。
 
@@ -80,7 +81,7 @@ Bot 名称：Codex
 
 ## 5. 启动并使用
 
-打开一个新 Codex 对话，选择 `$codex-discord`，然后可以这样说。
+在要使用的项目中打开 Codex 对话，选择 `$codex-discord`，然后可以这样说。
 
 - “启动 Discord 桥接，告诉我连接状态。”
 - “读取我配置的 Discord 频道最近 10 条消息。”
@@ -88,9 +89,15 @@ Bot 名称：Codex
 - “查看这个 Discord 频道的笔记。”
 - “停止 Discord 桥接。”
 
-也可以从 Discord 发任务。用配置里授权的账号，在指定频道输入 `@` 并从列表中选中 Bot，然后发出请求，例如“请核对这条消息里的内容并给出简短总结”。桥接会在配置的本机工作区运行 Codex，并把结果发回原讨论。收到追问后可用 Discord 的**回复**功能继续。
+用配置里授权的 Discord 账号，在指定频道输入 `@` 并选中 Bot，即可发起任务。桥接会在最近一次启动它的 Codex 对话的工作区运行 Codex，并把结果发回原讨论。要切换新派单的工作区，在另一个项目对话中用 Skill 再调用一次启动。已接收的任务使用各自原工作区，收到追问后可用 Discord 的**回复**功能续接原会话。
 
-桌面启动通常会打开独立终端窗口。关闭窗口、按 Ctrl+C 或通过 Skill 都可以停机。无图形环境可直接调用桥接程序并加上 `start --background`。默认空闲 60 分钟自动停机。要持续运行到手动停止，把 `idle_timeout_minutes` 设为 `0`。
+macOS 在菜单栏显示图标，Windows 在任务栏通知区域显示图标，也可在折叠菜单里找。图标随连接、重连和补收状态变化。打开图标菜单，可用 **Connect** 在最近选择的工作区重连、用 **Stop** 断开、用 **Show Terminal** 查看实时日志、用 **About** 查看版本，或用 **Check for Updates** 打开 GitHub 最新发行版。**Quit** 会停止桥接并退出图标。
+
+Linux 桌面会打开终端显示实时日志，依次尝试 GNOME Terminal、Konsole、Xfce Terminal 和 xterm。关闭桥接终端或按 Ctrl+C 可停机。各平台的无桌面环境可用 `start --background`。默认空闲 60 分钟自动断开，`idle_timeout_minutes=0` 可持续运行。
+
+本机日志带时间戳，记录消息预览、工作区、Codex 工具活动、回帖以及历史补收。桥接凭据会脱敏。**Show Terminal** 打开日志查看窗口，关闭该窗口即结束查看。
+
+直接在终端调用时，`start` 和 `run` 默认使用终端当前目录。可用 `--workspace "项目路径"` 指定目录。
 
 ## 命令行与排障
 
@@ -99,6 +106,8 @@ Bot 名称：Codex
 | 想做什么 | 命令或设置 |
 | --- | --- |
 | 检查 Bot 是否连通 | 运行 `status`，查看 `discord.ready` 是否为 `true`。 |
+| 检查派单工作区 | 运行 `status` 并查看 `workspace`，待完成任务也各自显示工作区。 |
+| 查看日志 | 用 `logs --lines 100` 看最近记录，或用 `logs --follow` 跟随实时日志。 |
 | 读取或发送消息 | 用 `read --limit 10` 读取。发送时从标准输入把正文传给 `send`。 |
 | 补收断线期间的消息 | 运行 `sync`，再用 `status` 查看 `history_synced` 和各频道的结果。 |
 | 检查连接失败的原因 | 查看 `state/bridge.log`，核对令牌、Message Content Intent 和代理设置。 |

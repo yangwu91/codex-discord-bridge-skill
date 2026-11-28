@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"sync"
 	"time"
 
@@ -36,9 +38,10 @@ type service struct {
 	api           discordAPI
 	cancel        context.CancelFunc
 	mu            sync.Mutex
+	workspace     string
 	last          time.Time
 	changed       chan struct{}
-	log           io.Writer
+	log           *slog.Logger
 	state         runtimeState
 	stateError    string
 	runner        turnRunner
@@ -50,7 +53,7 @@ type service struct {
 	notesMu       sync.Mutex
 }
 
-func Run(parent context.Context, home string) (runErr error) {
+func Run(parent context.Context, home, workspace string) (runErr error) {
 	lock, err := acquire(home)
 	if errors.Is(err, errRunning) {
 		fmt.Println(err)
@@ -60,18 +63,23 @@ func Run(parent context.Context, home string) (runErr error) {
 		return err
 	}
 	defer lock.Close()
-	logFile, err := os.OpenFile(statePath(home, "bridge.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	logFile, err := os.OpenFile(statePath(home, bridgeLogName), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return err
 	}
 	defer logFile.Close()
+	output := io.MultiWriter(logFile, os.Stdout)
+	logger := bridgeLogger(output, credentials{})
 	defer func() {
 		if runErr != nil {
-			fmt.Fprintln(logFile, runErr)
+			logger.Error("Bridge startup or service failed", "error", runErr.Error())
 		}
 	}()
 	cfg, err := LoadConfig(home)
 	if err != nil {
+		return err
+	}
+	if err := validateWorkspace(workspace); err != nil {
 		return err
 	}
 	state, err := loadState(home, cfg.GuildID)
@@ -82,6 +90,7 @@ func Run(parent context.Context, home string) (runErr error) {
 	if err != nil {
 		return err
 	}
+	logger = bridgeLogger(output, secret)
 	ctx, stop := signal.NotifyContext(parent, closeSignals()...)
 	defer stop()
 	events := make(chan discord.Event, 256)
@@ -91,16 +100,31 @@ func Run(parent context.Context, home string) (runErr error) {
 	if err != nil {
 		return err
 	}
+	if desktopTray {
+		if err := rememberWorkspace(home, workspace); err != nil {
+			return err
+		}
+	}
 	s := &service{
-		cfg: cfg, home: home, api: api, cancel: stop, last: time.Now(),
-		changed: make(chan struct{}), state: state, log: io.MultiWriter(logFile, os.Stdout),
-		runner:    codex.Runner{Executable: cfg.CodexCLI},
+		cfg: cfg, home: home, api: api, cancel: stop, workspace: workspace, last: time.Now(),
+		changed: make(chan struct{}), state: state, log: logger,
+		runner: codex.Runner{Executable: cfg.CodexCLI, OnActivity: func(activity codex.Activity) {
+			attrs := []any{"workspace", activity.Workspace, "session", activity.Session,
+				"phase", activity.Phase, "item", activity.Kind, "status", activity.Status, "detail", activity.Detail}
+			if activity.ExitCode != nil {
+				attrs = append(attrs, "exit_code", *activity.ExitCode)
+			}
+			logger.Info("Codex activity", attrs...)
+		}},
 		startedAt: time.Now(), history: make(map[discord.ID]historyStatus), syncRequested: make(chan struct{}, 1),
 	}
 	return s.run(ctx, events)
 }
 
 func (s *service) run(ctx context.Context, events <-chan discord.Event) error {
+	s.log.Info("Bridge started", "version", Version, "guild", s.cfg.GuildID,
+		"channel", s.cfg.ChannelID, "workspace", s.workspace, "socks5", s.cfg.SOCKS5 != "",
+		"idle_minutes", s.cfg.IdleMinutes)
 	server, stopped, err := serveControl(ctx, s.home, s.handle)
 	if err != nil {
 		return err
@@ -121,7 +145,6 @@ func (s *service) run(ctx context.Context, events <-chan discord.Event) error {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 
-	fmt.Fprintf(s.log, "Discord bridge running for channel %s. Close this window or press Ctrl+C to stop.\n", s.cfg.ChannelID)
 	var previous discord.Connection
 	defer func() {
 		s.cancel()
@@ -137,7 +160,7 @@ func (s *service) run(ctx context.Context, events <-chan discord.Event) error {
 		}
 		_ = server.Shutdown(shutdown)
 		s.api.Close(shutdown)
-		fmt.Fprintln(s.log, "Discord bridge stopped.")
+		s.log.Info("Bridge stopped")
 	}()
 
 	for {
@@ -151,7 +174,7 @@ func (s *service) run(ctx context.Context, events <-chan discord.Event) error {
 			return err
 		case err = <-opened:
 			if err != nil && ctx.Err() == nil {
-				fmt.Fprintln(s.log, err)
+				s.log.Warn("Discord Gateway connection failed", "error", err.Error())
 			}
 		case event := <-events:
 			if event.ChangedID != 0 {
@@ -161,16 +184,13 @@ func (s *service) run(ctx context.Context, events <-chan discord.Event) error {
 			}
 		case now := <-tick.C:
 			if s.idleExpired(now) {
-				fmt.Fprintln(s.log, "Idle timeout reached.")
+				s.log.Info("Idle timeout reached")
 				return nil
 			}
 			current := s.api.Connection()
 			if current != previous {
-				fmt.Fprintf(s.log, "Discord connected=%t", current.Ready)
-				if current.Error != "" {
-					fmt.Fprintf(s.log, " (%s)", current.Error)
-				}
-				fmt.Fprintln(s.log)
+				s.log.Info("Discord Gateway state changed", "ready", current.Ready,
+					"connection", current.Epoch, "error", current.Error)
 				previous = current
 			}
 		}
@@ -216,6 +236,7 @@ func (s *service) incoming(ctx context.Context, m discord.Message) {
 	}
 	if s.recordMessage(&next, m) && s.commitLocked(next) == nil {
 		s.last = time.Now()
+		s.logMessage("Discord message received", "gateway", m)
 	}
 }
 
@@ -232,10 +253,15 @@ func (s *service) idleExpired(now time.Time) bool {
 func (s *service) status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.statusLocked()
+}
+
+func (s *service) statusLocked() Status {
 	last := s.last
 	synced, history := s.historyStatusesLocked()
 	return Status{
 		Running: true, PID: os.Getpid(), Guild: s.cfg.GuildID, Channel: s.cfg.ChannelID,
+		Workspace:  s.workspace,
 		Connection: s.api.Connection(), IdleMinutes: s.cfg.IdleMinutes, LastActive: &last, Proxy: s.cfg.SOCKS5 != "",
 		CodexActive: s.turnActive, Stopping: s.stopping, Tasks: s.taskStatusesLocked(), StateError: s.stateError,
 		HistorySynced: synced, History: history,
@@ -243,16 +269,42 @@ func (s *service) status() Status {
 	}
 }
 
+func (s *service) setWorkspace(workspace string) Response {
+	if err := validateWorkspace(workspace); err != nil {
+		return failure("invalid_request", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopping {
+		return failure("stopping", errors.New("bridge is shutting down; start it again after it stops"))
+	}
+	if s.workspace != workspace {
+		if desktopTray {
+			if err := rememberWorkspace(s.home, workspace); err != nil {
+				return failure("state_error", err)
+			}
+		}
+		previous := s.workspace
+		s.workspace, s.last = workspace, time.Now()
+		s.log.Info("Workspace selected for new Discord tasks", "workspace", workspace, "previous", previous)
+	}
+	status := s.statusLocked()
+	return Response{Status: &status}
+}
+
 func (s *service) handle(ctx context.Context, req Request) Response {
 	switch req.Action {
 	case "status":
 		status := s.status()
 		return Response{Status: &status}
+	case "set-workspace":
+		return s.setWorkspace(req.Workspace)
 	case "stop":
 		s.mu.Lock()
 		s.stopping = true
 		s.mu.Unlock()
 		status := s.status()
+		s.log.Info("Bridge stop requested")
 		s.cancel()
 		return Response{Status: &status, Code: "stopping"}
 	case "sync":
@@ -287,13 +339,18 @@ func (s *service) handle(ctx context.Context, req Request) Response {
 	}
 	if req.Action == "send" {
 		notify := discord.ID(0)
-		if req.Notify {
-			notify = s.cfg.MuseID
+		if req.Notify || req.NotifyAccount != 0 {
+			notify, err = s.cfg.selectReplyAccount(req.NotifyAccount)
+			if err != nil {
+				return failure("invalid_request", err)
+			}
 		}
 		m, err := s.api.Send(ctx, ch, req.ReplyTo, notify, req.Text, "")
 		if err != nil {
+			s.log.Warn("Discord send failed", "channel", ch.ID, "reply_to", req.ReplyTo, "error", err.Error())
 			return failure("discord_error", err)
 		}
+		s.logMessage("Discord message sent", "local", m)
 		return Response{Message: &m}
 	}
 
@@ -339,8 +396,11 @@ func (s *service) wait(parent context.Context, ch discord.Channel, req Request) 
 	if req.Timeout < 1 || req.Timeout > 3600 || (req.ReplyTo == 0 && req.After == 0) {
 		return failure("invalid_request", errors.New("wait requires a reply or after ID and a timeout of 1–3600 seconds"))
 	}
-	if req.Author == 0 {
-		req.Author = s.cfg.MuseID
+	authors := s.cfg.ReplyAccountIDs
+	if req.Author != 0 {
+		authors = []discord.ID{req.Author}
+	} else if len(authors) == 0 {
+		authors = []discord.ID{s.cfg.UserID}
 	}
 	ctx, cancel := context.WithTimeout(parent, time.Duration(req.Timeout)*time.Second)
 	defer cancel()
@@ -353,7 +413,7 @@ func (s *service) wait(parent context.Context, ch discord.Channel, req Request) 
 		s.mu.Unlock()
 		var match *discord.Message
 		err := scanAfter(ctx, s.api, ch, after, func(m discord.Message) {
-			if !m.Webhook && m.AuthorID == req.Author && (req.ReplyTo == 0 || m.ReplyTo == req.ReplyTo) {
+			if !m.Webhook && slices.Contains(authors, m.AuthorID) && (req.ReplyTo == 0 || m.ReplyTo == req.ReplyTo) {
 				msg := m
 				match = &msg
 			}

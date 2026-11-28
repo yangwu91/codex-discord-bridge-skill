@@ -49,7 +49,9 @@ for platform in darwin windows linux; do
     installer=install.ps1
   fi
   mkdir -p "$package/bin"
-  GOOS="$platform" GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$package/bin/$binary" ./cmd/codex-discord-bridge
+  GOOS="$platform" GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
+    -ldflags "-X github.com/yangwu91/codex-discord-bridge-skill/internal/bridge.Version=$version" \
+    -o "$package/bin/$binary" ./cmd/codex-discord-bridge
   cp .agents/skills/codex-discord/SKILL.md .agents/skills/codex-discord/config.example.json "scripts/$installer" "$package/"
   cp "$package/bin/$binary" "$staging/$binary"
   if [[ "$platform" == windows ]]; then

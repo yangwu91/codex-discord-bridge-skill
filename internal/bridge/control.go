@@ -28,18 +28,20 @@ var (
 )
 
 type Request struct {
-	Action    string     `json:"action"`
-	Channel   discord.ID `json:"channel_id,omitempty"`
-	MessageID discord.ID `json:"message_id,omitempty"`
-	ReplyTo   discord.ID `json:"reply_to,omitempty"`
-	After     discord.ID `json:"after_id,omitempty"`
-	Before    discord.ID `json:"before_id,omitempty"`
-	Author    discord.ID `json:"author_id,omitempty"`
-	Timeout   int        `json:"timeout_seconds,omitempty"`
-	Limit     int        `json:"limit,omitempty"`
-	Notify    bool       `json:"notify_muse,omitempty"`
-	Text      string     `json:"text,omitempty"`
-	Job       string     `json:"job,omitempty"`
+	Action        string     `json:"action"`
+	Channel       discord.ID `json:"channel_id,omitempty"`
+	MessageID     discord.ID `json:"message_id,omitempty"`
+	ReplyTo       discord.ID `json:"reply_to,omitempty"`
+	After         discord.ID `json:"after_id,omitempty"`
+	Before        discord.ID `json:"before_id,omitempty"`
+	Author        discord.ID `json:"author_id,omitempty"`
+	Timeout       int        `json:"timeout_seconds,omitempty"`
+	Limit         int        `json:"limit,omitempty"`
+	Notify        bool       `json:"notify_reply_account,omitempty"`
+	NotifyAccount discord.ID `json:"notify_account_id,omitempty"`
+	Text          string     `json:"text,omitempty"`
+	Job           string     `json:"job,omitempty"`
+	Workspace     string     `json:"workspace,omitempty"`
 }
 
 type Response struct {
@@ -59,6 +61,7 @@ type Status struct {
 	PID           int                `json:"pid,omitempty"`
 	Guild         discord.ID         `json:"guild_id,omitempty"`
 	Channel       discord.ID         `json:"channel_id,omitempty"`
+	Workspace     string             `json:"workspace,omitempty"`
 	Connection    discord.Connection `json:"discord"`
 	IdleMinutes   int                `json:"idle_timeout_minutes"`
 	LastActive    *time.Time         `json:"last_activity,omitempty"`
@@ -80,10 +83,14 @@ type controlAddress struct {
 func statePath(home, name string) string { return filepath.Join(home, "state", name) }
 
 func acquire(home string) (*os.File, error) {
+	return acquireLock(home, "instance.lock")
+}
+
+func acquireLock(home, name string) (*os.File, error) {
 	if err := makePrivateDir(statePath(home, "")); err != nil {
 		return nil, err
 	}
-	file, err := os.OpenFile(statePath(home, "instance.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	file, err := os.OpenFile(statePath(home, name), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
 	}
@@ -95,6 +102,10 @@ func acquire(home string) (*os.File, error) {
 }
 
 func serveControl(ctx context.Context, home string, handle func(context.Context, Request) Response) (*http.Server, <-chan error, error) {
+	return serveControlFile(ctx, statePath(home, "control.json"), handle)
+}
+
+func serveControlFile(ctx context.Context, path string, handle func(context.Context, Request) Response) (*http.Server, <-chan error, error) {
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, nil, err
@@ -105,7 +116,7 @@ func serveControl(ctx context.Context, home string, handle func(context.Context,
 		return nil, nil, err
 	}
 	control := controlAddress{Address: ln.Addr().String(), Token: hex.EncodeToString(key[:])}
-	if err = writeJSON(statePath(home, "control.json"), control); err != nil {
+	if err = writeJSON(path, control); err != nil {
 		ln.Close()
 		return nil, nil, err
 	}
@@ -139,8 +150,12 @@ func serveControl(ctx context.Context, home string, handle func(context.Context,
 }
 
 func Call(ctx context.Context, home string, req Request) (Response, error) {
+	return callControl(ctx, statePath(home, "control.json"), req)
+}
+
+func callControl(ctx context.Context, path string, req Request) (Response, error) {
 	var address controlAddress
-	if err := readJSON(statePath(home, "control.json"), &address); err != nil {
+	if err := readJSON(path, &address); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return Response{}, ErrStopped
 		}

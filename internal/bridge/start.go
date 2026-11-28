@@ -6,11 +6,30 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 )
 
-func Start(ctx context.Context, home string, background bool) (Response, error) {
-	status, err := probe(ctx, home)
+func Start(ctx context.Context, home, workspace string, background bool) (Response, error) {
+	result, err := startConnection(ctx, home, workspace, background || desktopTray)
+	if err != nil || result.Error != "" || background || !desktopTray {
+		return result, err
+	}
+	shown, err := ensureTray(ctx, home)
+	if err != nil {
+		result.Warning = err.Error()
+	}
+	if shown {
+		result.Mode = "tray"
+	}
+	return result, nil
+}
+
+func startConnection(ctx context.Context, home, workspace string, background bool) (Response, error) {
+	if err := validateWorkspace(workspace); err != nil {
+		return Response{}, err
+	}
+	status, err := activateWorkspace(ctx, home, workspace)
 	if err == nil {
 		return status, nil
 	}
@@ -33,7 +52,7 @@ func Start(ctx context.Context, home string, background bool) (Response, error) 
 	}
 	mode, warning := "background", ""
 	if !background {
-		window, windowErr := launchWindow(ctx, exe, home)
+		window, windowErr := launchTerminal(ctx, exe, runArgs(home, workspace)...)
 		if windowErr != nil {
 			warning = windowErr.Error()
 		}
@@ -42,7 +61,7 @@ func Start(ctx context.Context, home string, background bool) (Response, error) 
 		}
 	}
 	if mode == "background" {
-		if err := launchBackground(exe, home); err != nil {
+		if err := launchDetached(exe, runArgs(home, workspace)...); err != nil {
 			return Response{}, err
 		}
 	}
@@ -52,7 +71,7 @@ func Start(ctx context.Context, home string, background bool) (Response, error) 
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		status, err = probe(deadline, home)
+		status, err = activateWorkspace(deadline, home, workspace)
 		if err == nil {
 			status.Mode, status.Warning = mode, warning
 			return status, nil
@@ -62,25 +81,58 @@ func Start(ctx context.Context, home string, background bool) (Response, error) 
 		}
 		select {
 		case <-deadline.Done():
-			return Response{}, fmt.Errorf("bridge did not start; check %s", statePath(home, "bridge.log"))
+			return Response{}, fmt.Errorf("bridge did not start; check %s", statePath(home, bridgeLogName))
 		case <-tick.C:
 		}
 	}
 }
 
-func probe(ctx context.Context, home string) (Response, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	return Call(ctx, home, Request{Action: "status"})
+func validateWorkspace(workspace string) error {
+	if !filepath.IsAbs(workspace) {
+		return errors.New("workspace must be an absolute directory path")
+	}
+	if info, err := os.Stat(workspace); err != nil || !info.IsDir() {
+		return fmt.Errorf("workspace directory %q is unavailable", workspace)
+	}
+	return nil
 }
 
-func launchBackground(exe, home string) error {
-	cmd := exec.Command(exe, "--home", home, "run")
+func activateWorkspace(ctx context.Context, home, workspace string) (Response, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return Call(ctx, home, Request{Action: "set-workspace", Workspace: workspace})
+}
+
+func runArgs(home, workspace string) []string {
+	return []string{"--home", home, "run", "--workspace", workspace}
+}
+
+func launchDetached(exe string, args ...string) error {
+	cmd := exec.Command(exe, args...)
 	detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	return cmd.Process.Release()
+}
+
+// OpenTerminal opens a live view of the existing bridge log.
+func OpenTerminal(ctx context.Context, home string) error {
+	if _, err := os.Stat(statePath(home, bridgeLogName)); err != nil {
+		return fmt.Errorf("open bridge log: %w", err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	shown, err := launchTerminal(ctx, exe, "--home", home, "logs", "--follow")
+	if err != nil {
+		return err
+	}
+	if !shown {
+		return errors.New("no desktop terminal is available; run logs --follow in your current terminal")
+	}
+	return nil
 }
 
 func Stop(ctx context.Context, home string) (Response, error) {
@@ -93,27 +145,29 @@ func Stop(ctx context.Context, home string) (Response, error) {
 	if result.Error != "" {
 		return result, nil
 	}
-	stopped := Response{Status: &Status{}}
-	if _, err := os.Stat(statePath(home, "instance.lock")); errors.Is(err, os.ErrNotExist) {
-		return stopped, nil
-	}
+	return Response{Status: &Status{}}, waitForRelease(ctx, home, "instance.lock", "bridge")
+}
 
+func waitForRelease(ctx context.Context, home, name, label string) error {
+	if _, err := os.Stat(statePath(home, name)); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		lock, err := acquire(home)
+		lock, err := acquireLock(home, name)
 		if err == nil {
 			lock.Close()
-			return stopped, nil
+			return nil
 		}
 		if !errors.Is(err, errRunning) {
-			return Response{}, err
+			return err
 		}
 		select {
 		case <-ctx.Done():
-			return Response{}, errors.New("bridge is still shutting down; check status")
+			return fmt.Errorf("%s is still shutting down; check status", label)
 		case <-tick.C:
 		}
 	}

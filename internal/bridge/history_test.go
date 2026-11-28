@@ -11,10 +11,10 @@ import (
 
 func TestRecoveryMergesLiveEventsAndKeepsCursorOnFailure(t *testing.T) {
 	ctx := context.Background()
-	cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11, MuseID: 12, Workspace: "/workspace"}
+	cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11, ReplyAccountIDs: []discord.ID{12}}
 	api := &testDiscord{bot: 13, ready: true, epoch: 1, messages: make(map[discord.ID][]discord.Message)}
 	coder := &scriptedCodex{steps: []string{
-		`{"action":"ask_muse","message":"请提供结果","constraints":[]}`,
+		`{"action":"ask_reply_account","message":"请提供结果","constraints":[]}`,
 		`{"action":"finish","message":"已核对","constraints":[]}`,
 		`{"action":"finish","message":"处理离线派单","constraints":[]}`,
 		`{"action":"finish","message":"处理在线派单","constraints":[]}`,
@@ -39,12 +39,12 @@ func TestRecoveryMergesLiveEventsAndKeepsCursorOnFailure(t *testing.T) {
 	s = newTestService(t, home, cfg, api, coder)
 	live := user(base + 400)
 	offline := user(base + 30)
-	muse := discord.Message{ID: base + 25, GuildID: 1, ChannelID: 10, AuthorID: 12, ReplyTo: waiting, Content: "结果已回报"}
+	reply := discord.Message{ID: base + 25, GuildID: 1, ChannelID: 10, AuthorID: 12, ReplyTo: waiting, Content: "结果已回报"}
 	api.messages[10] = []discord.Message{live}
 	for id := base + 150; id >= base+40; id-- {
 		api.messages[10] = append(api.messages[10], discord.Message{ID: id, GuildID: 1, ChannelID: 10, AuthorID: 29, Content: "普通离线消息"})
 	}
-	api.messages[10] = append(api.messages[10], offline, muse, user(base-1))
+	api.messages[10] = append(api.messages[10], offline, reply, user(base-1))
 
 	api.page = func(before discord.ID) error {
 		if before == 0 {

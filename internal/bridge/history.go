@@ -88,6 +88,7 @@ func (s *service) syncChannel(parent context.Context, id discord.ID, epoch uint6
 		}
 	}
 	s.history[id] = historyStatus{Channel: id, State: "syncing", Through: cursor.Through, epoch: epoch, tried: time.Now()}
+	s.log.Info("Discord history sync started", "channel", id, "after", cursor.Through)
 	s.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(parent, 90*time.Second)
@@ -117,21 +118,29 @@ func (s *service) syncChannel(parent context.Context, id discord.ID, epoch uint6
 	}
 	if err == nil {
 		next := s.state.clone()
-		newActivity := false
+		var received []discord.Message
 		for i := len(history) - 1; i >= 0; i-- {
 			if s.recordMessage(&next, history[i]) {
-				newActivity = true
+				received = append(received, history[i])
 			}
 		}
 		next.Cursors[id] = historyCursor{First: cursor.First, Through: through}
-		if err = s.commitLocked(next); err == nil && newActivity {
-			s.last = time.Now()
+		if err = s.commitLocked(next); err == nil {
+			if len(received) > 0 {
+				s.last = time.Now()
+			}
+			for _, m := range received {
+				s.logMessage("Discord message received", "history", m)
+			}
+			s.log.Info("Discord history sync finished", "channel", id,
+				"received", len(received), "through", through)
 		}
 	}
 	if err == nil {
 		progress.State, progress.Through = "complete", through
 	} else {
 		progress.State, progress.Error = "incomplete", err.Error()
+		s.log.Warn("Discord history sync needs attention", "channel", id, "error", err.Error())
 	}
 	s.history[id] = progress
 	s.notifyLocked()
@@ -153,8 +162,8 @@ func (s *service) recordMessage(state *runtimeState, m discord.Message) bool {
 		return false
 	}
 	state.Seen[m.ID] = m.ChannelID
-	if !m.Webhook && (m.AuthorID == s.cfg.UserID || m.AuthorID == s.cfg.MuseID) {
-		state.Inbox[m.ID] = m
+	if !m.Webhook && (m.AuthorID == s.cfg.UserID || slices.Contains(s.cfg.ReplyAccountIDs, m.AuthorID)) {
+		state.Inbox[m.ID] = inboxMessage{Message: m, Workspace: s.workspace}
 	}
 	return !m.Webhook
 }

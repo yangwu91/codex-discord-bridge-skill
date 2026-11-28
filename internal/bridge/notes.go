@@ -68,6 +68,7 @@ type noteJob struct {
 	ID        string     `json:"id"`
 	Mode      string     `json:"mode"`
 	Channel   discord.ID `json:"channel_id"`
+	Workspace string     `json:"workspace,omitempty"`
 	Created   time.Time  `json:"created_at"`
 	Requester discord.ID `json:"requester,omitempty"`
 	Origin    discord.ID `json:"message_id,omitempty"`
@@ -283,7 +284,7 @@ func (s *service) sourceChanged(evt discord.Event) {
 		for _, source := range entry.Sources {
 			if source.ID == evt.ChangedID {
 				if err := s.saveNoteLocked(doc); err != nil {
-					fmt.Fprintln(s.log, err)
+					s.log.Warn("Could not mark changed note source", "channel", evt.ChannelID, "error", err.Error())
 				}
 				return
 			}
@@ -314,6 +315,7 @@ func (s *service) queueLocalNote(req Request) Response {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	job.Workspace = s.workspace
 	next := s.state.clone()
 	next.Notes[job.ID] = job
 	if err := s.commitLocked(next); err != nil {
@@ -349,6 +351,9 @@ func (s *service) nextNoteLocked() (noteJob, bool) {
 		}
 	}
 	if next.ID != "" {
+		if next.Workspace == "" {
+			next.Workspace = s.workspace
+		}
 		s.turnActive = true
 	}
 	return next, next.ID != ""
@@ -367,13 +372,18 @@ func (s *service) updateNoteJob(id string, update func(*noteJob)) error {
 func (s *service) runNote(parent context.Context, job noteJob) {
 	ctx, cancel := context.WithTimeout(parent, turnLimit)
 	defer cancel()
+	s.log.Info("Processing channel notes", "job", job.ID, "action", job.Mode,
+		"channel", job.Channel, "workspace", job.Workspace)
 	err := s.performNote(ctx, job)
 	s.mu.Lock()
 	s.turnActive = false
 	s.mu.Unlock()
 	if err != nil && parent.Err() == nil {
 		_ = s.updateNoteJob(job.ID, func(job *noteJob) { job.Error = err.Error() })
-		fmt.Fprintf(s.log, "Channel note %s needs attention: %s\n", job.Channel, err)
+		s.log.Warn("Channel notes need attention", "job", job.ID, "channel", job.Channel,
+			"workspace", job.Workspace, "error", err.Error())
+	} else if err == nil {
+		s.log.Info("Channel notes saved", "job", job.ID, "channel", job.Channel, "workspace", job.Workspace)
 	}
 }
 

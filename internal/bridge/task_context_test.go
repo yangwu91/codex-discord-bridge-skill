@@ -15,7 +15,7 @@ import (
 func TestTaskUsesItsChannelNotesAndKeepsPastConstraints(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()
-	cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11, MuseID: 12, Workspace: home,
+	cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11, ReplyAccountIDs: []discord.ID{12},
 		TaskChannels: []discord.ID{20, 40}, NoteChannels: []discord.ID{10, 20, 40}}
 	config, err := json.Marshal(cfg)
 	if err != nil {
@@ -27,7 +27,7 @@ func TestTaskUsesItsChannelNotesAndKeepsPastConstraints(t *testing.T) {
 	api := &testDiscord{bot: 13, ready: true, epoch: 1, parents: map[discord.ID]discord.ID{30: 10},
 		messages: make(map[discord.ID][]discord.Message)}
 	coder := &scriptedCodex{steps: []string{
-		`{"action":"ask_muse","message":"本次请按12小时计算","constraints":["本次12小时"]}`,
+		`{"action":"ask_reply_account","message":"本次请按12小时计算","constraints":["本次12小时"]}`,
 		`{"action":"finish","message":"按月度口径汇总","constraints":["最近30日"]}`,
 		`{"action":"finish","message":"按任务原文","constraints":[]}`,
 		`{"action":"finish","message":"原证据按12小时核对","constraints":["原结果12小时"]}`,

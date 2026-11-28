@@ -14,7 +14,20 @@ import (
 	"time"
 )
 
-type Runner struct{ Executable string }
+type Runner struct {
+	Executable string
+	OnActivity func(Activity)
+}
+
+type Activity struct {
+	Workspace string
+	Session   string
+	Phase     string
+	Kind      string
+	Status    string
+	Detail    string
+	ExitCode  *int
+}
 
 var sessionIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
@@ -61,7 +74,7 @@ func (r Runner) Turn(ctx context.Context, workspace, session, prompt, schema str
 	}
 	defer cleanup()
 
-	result, eventErr := readTurn(stdout, session, record)
+	result, eventErr := readTurn(stdout, workspace, session, record, r.OnActivity)
 	if eventErr != nil {
 		_ = cmd.Cancel()
 	}
@@ -97,19 +110,44 @@ func resolve(configured string) (string, error) {
 	return "", errors.New("Codex CLI was not found; set codex_cli in config.json")
 }
 
-func readTurn(stdout io.Reader, session string, record func(string) error) (string, error) {
+type turnItem struct {
+	Type     string `json:"type"`
+	Text     string `json:"text"`
+	Command  string `json:"command"`
+	Status   string `json:"status"`
+	Server   string `json:"server"`
+	Tool     string `json:"tool"`
+	ExitCode *int   `json:"exit_code"`
+}
+
+func (item turnItem) report(observe func(Activity), workspace, session, phase string) {
+	if observe == nil {
+		return
+	}
+	event := Activity{Workspace: workspace, Session: session, Phase: phase, Kind: item.Type, Status: item.Status}
+	switch item.Type {
+	case "command_execution":
+		event.Detail = item.Command
+		event.ExitCode = item.ExitCode
+	case "mcp_tool_call", "dynamic_tool_call":
+		event.Detail = strings.Trim(item.Server+"/"+item.Tool, "/")
+	case "file_change", "web_search":
+	default:
+		return
+	}
+	observe(event)
+}
+
+func readTurn(stdout io.Reader, workspace, session string, record func(string) error, observe func(Activity)) (string, error) {
 	var result string
 	var completed, started bool
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 64<<10), 4<<20)
 	for scanner.Scan() {
 		var event struct {
-			Type   string `json:"type"`
-			Thread string `json:"thread_id"`
-			Item   struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"item"`
+			Type   string   `json:"type"`
+			Thread string   `json:"thread_id"`
+			Item   turnItem `json:"item"`
 		}
 		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
 			return "", errors.New("Codex CLI returned invalid JSON events")
@@ -123,10 +161,11 @@ func readTurn(stdout io.Reader, session string, record func(string) error) (stri
 				return "", err
 			}
 			session, started = event.Thread, true
-		case "item.completed":
-			if event.Item.Type == "agent_message" {
+		case "item.started", "item.completed":
+			if event.Type == "item.completed" && event.Item.Type == "agent_message" {
 				result = event.Item.Text
 			}
+			event.Item.report(observe, workspace, session, strings.TrimPrefix(event.Type, "item."))
 		case "turn.completed":
 			completed = true
 		case "turn.failed":

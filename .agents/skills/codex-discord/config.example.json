@@ -2,10 +2,9 @@
   "guild_id": "0",
   "channel_id": "0",
   "user_id": "0",
-  "muse_id": "0",
+  "reply_account_ids": [],
   "task_channel_ids": [],
   "note_channel_ids": null,
-  "workspace": "",
   "codex_cli": "",
   "idle_timeout_minutes": 60,
   "socks5_address": ""

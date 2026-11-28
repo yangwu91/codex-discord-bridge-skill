@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/yangwu91/codex-discord-bridge-skill/internal/bridge"
@@ -29,6 +31,10 @@ func run(args []string) int {
 		usage()
 		return 0
 	}
+	if slices.Equal(args, []string{"version"}) {
+		fmt.Println(bridge.Version)
+		return 0
+	}
 	if *home == "" {
 		exe, err := os.Executable()
 		if err != nil {
@@ -43,25 +49,60 @@ func run(args []string) int {
 
 	ctx := context.Background()
 	switch args[0] {
-	case "run":
-		if len(args) != 1 {
-			return emitError(errors.New("run does not take arguments"))
+	case "start", "run":
+		flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+		project := flags.String("workspace", "", "workspace for new Discord tasks (defaults to the current directory)")
+		var background bool
+		if args[0] == "start" {
+			flags.BoolVar(&background, "background", false, "run without opening a window")
 		}
-		if err := bridge.Run(ctx, dir); err != nil {
-			return emitError(err)
-		}
-		return 0
-	case "start":
-		flags := flag.NewFlagSet("start", flag.ContinueOnError)
-		background := flags.Bool("background", false, "run without opening a window")
 		if err := parse(flags, args[1:]); err != nil {
 			return flagExit(err)
 		}
-		res, err := bridge.Start(ctx, dir, *background)
+		workspace, err := filepath.Abs(*project)
+		if err != nil {
+			return emitError(fmt.Errorf("resolve workspace: %w", err))
+		}
+		if args[0] == "run" {
+			if err := bridge.Run(ctx, dir, workspace); err != nil {
+				return emitError(err)
+			}
+			return 0
+		}
+		res, err := bridge.Start(ctx, dir, workspace, background)
 		if err != nil {
 			return emitError(err)
 		}
 		return emit(res)
+	case "tray", "terminal":
+		flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+		if err := parse(flags, args[1:]); err != nil {
+			return flagExit(err)
+		}
+		if args[0] == "tray" {
+			if err := bridge.RunTray(ctx, dir); err != nil {
+				return emitError(err)
+			}
+			return 0
+		}
+		if err := bridge.OpenTerminal(ctx, dir); err != nil {
+			return emitError(err)
+		}
+		return emit(bridge.Response{Mode: "log_window"})
+	case "logs":
+		flags := flag.NewFlagSet("logs", flag.ContinueOnError)
+		lines := flags.Int("lines", 100, "number of recent lines to print")
+		follow := flags.Bool("follow", false, "continue printing new log entries")
+		if err := parse(flags, args[1:]); err != nil {
+			return flagExit(err)
+		}
+		if *lines < 0 {
+			return emitError(errors.New("lines must be nonnegative"))
+		}
+		if err := bridge.Logs(ctx, dir, *lines, *follow, os.Stdout); err != nil {
+			return emitError(err)
+		}
+		return 0
 	}
 	req, err := request(args)
 	if err != nil {
@@ -69,6 +110,13 @@ func run(args []string) int {
 	}
 	if req.Action == "stop" {
 		res, err := bridge.Stop(ctx, dir)
+		if err != nil {
+			return emitError(err)
+		}
+		return emit(res)
+	}
+	if req.Action == "quit" {
+		res, err := bridge.Quit(ctx, dir)
 		if err != nil {
 			return emitError(err)
 		}
@@ -102,7 +150,7 @@ func request(args []string) (bridge.Request, error) {
 	req := bridge.Request{Action: args[0]}
 	flags := flag.NewFlagSet(req.Action, flag.ContinueOnError)
 	switch req.Action {
-	case "status", "stop", "sync":
+	case "status", "stop", "quit", "sync":
 	case "notes":
 		idFlag(flags, &req.Channel, "channel", "Discord channel ID")
 	case "remember":
@@ -123,12 +171,21 @@ func request(args []string) (bridge.Request, error) {
 	case "send":
 		idFlag(flags, &req.Channel, "channel", "Discord channel ID")
 		idFlag(flags, &req.ReplyTo, "reply-to", "reply to this message ID")
-		flags.BoolVar(&req.Notify, "notify-muse", false, "mention the configured Muse account")
+		idFlag(flags, &req.NotifyAccount, "notify-account", "mention this configured reply account ID")
+		flags.BoolVar(&req.Notify, "notify-reply-account", false, "mention the reply account when exactly one is configured")
+		// Keep the previous spelling working for existing command lines.
+		args = slices.Clone(args)
+		for i, arg := range args[1:] {
+			name, _, _ := strings.Cut(arg, "=")
+			if name == "--notify-muse" || name == "-notify-muse" {
+				args[i+1] = strings.Replace(arg, "notify-muse", "notify-reply-account", 1)
+			}
+		}
 	case "wait":
 		idFlag(flags, &req.Channel, "channel", "Discord channel ID")
 		idFlag(flags, &req.ReplyTo, "reply-to", "require a direct Discord reply to this ID")
 		idFlag(flags, &req.After, "after", "require a message after this ID")
-		idFlag(flags, &req.Author, "author", "author ID (defaults to the configured Muse account)")
+		idFlag(flags, &req.Author, "author", "author ID (defaults to the configured reply accounts or the authorized user)")
 		flags.IntVar(&req.Timeout, "timeout", 120, "wait in seconds (1–3600)")
 	default:
 		return req, fmt.Errorf("unknown command %q; run help", req.Action)
@@ -194,6 +251,6 @@ func emit(res bridge.Response) int {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "Usage: codex-discord-bridge [--home DIR] <start|status|stop|read|send|wait|sync|notes|remember|organize|note-status|run> [options]")
+	fmt.Fprintln(os.Stderr, "Usage: codex-discord-bridge [--home DIR] <start|status|stop|quit|terminal|logs|version|read|send|wait|sync|notes|remember|organize|note-status|run> [options]")
 	fmt.Fprintln(os.Stderr, "Run a command with --help to see its options.")
 }

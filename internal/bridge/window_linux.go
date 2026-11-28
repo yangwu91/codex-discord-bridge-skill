@@ -7,8 +7,12 @@ import (
 	"os/exec"
 )
 
-func launchWindow(_ context.Context, exe, home string) (bool, error) {
-	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+func desktopAvailable() bool {
+	return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
+}
+
+func launchTerminal(_ context.Context, exe string, args ...string) (bool, error) {
+	if !desktopAvailable() {
 		return false, nil
 	}
 	for _, terminal := range []struct {
@@ -24,7 +28,8 @@ func launchWindow(_ context.Context, exe, home string) (bool, error) {
 		if err != nil {
 			continue
 		}
-		cmd := exec.Command(path, append(terminal.args, exe, "--home", home, "run")...)
+		command := append(terminal.args, exe)
+		cmd := exec.Command(path, append(command, args...)...)
 		detach(cmd)
 		if err := cmd.Start(); err == nil {
 			return true, cmd.Process.Release()
