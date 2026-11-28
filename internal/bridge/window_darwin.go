@@ -44,7 +44,7 @@ func closeLogTerminals(ctx context.Context, titles []string) error {
 	const script = `on run argv
 		if application id "com.apple.Terminal" is not running then return
 		repeat 25 times
-			set waitingForLog to false
+			set foundLogWindow to false
 			tell application id "com.apple.Terminal"
 				set windowIDs to id of every window
 				repeat with candidateID in windowIDs
@@ -53,9 +53,8 @@ func closeLogTerminals(ctx context.Context, titles []string) error {
 						if (count of tabs of candidate) is 1 then
 							set itemTab to tab 1 of candidate
 							if argv contains (custom title of itemTab) then
-								if busy of itemTab then
-									set waitingForLog to true
-								else
+								set foundLogWindow to true
+								if not (busy of itemTab) then
 									close candidate
 								end if
 							end if
@@ -65,10 +64,10 @@ func closeLogTerminals(ctx context.Context, titles []string) error {
 					end try
 				end repeat
 			end tell
-			if not waitingForLog then return
+			if not foundLogWindow then return
 			delay 0.1
 		end repeat
-		error "The bridge log window is still running"
+		error "The bridge log window is still open"
 	end run`
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
