@@ -93,13 +93,22 @@ func run(args []string) int {
 		flags := flag.NewFlagSet("logs", flag.ContinueOnError)
 		lines := flags.Int("lines", 100, "number of recent lines to print")
 		follow := flags.Bool("follow", false, "continue printing new log entries")
+		raw := flags.Bool("raw", false, "print the original structured log records")
 		if err := parse(flags, args[1:]); err != nil {
 			return flagExit(err)
 		}
 		if *lines < 0 {
 			return emitError(errors.New("lines must be nonnegative"))
 		}
-		if err := bridge.Logs(ctx, dir, *lines, *follow, os.Stdout); err != nil {
+		if err := bridge.Logs(ctx, dir, *lines, *follow, *raw, os.Stdout); err != nil {
+			return emitError(err)
+		}
+		return 0
+	case "log-window":
+		if len(args) != 2 {
+			return emitError(errors.New("expected a log window ID"))
+		}
+		if err := bridge.LogWindow(ctx, dir, args[1], os.Stdout); err != nil {
 			return emitError(err)
 		}
 		return 0

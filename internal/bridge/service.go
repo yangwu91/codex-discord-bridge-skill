@@ -68,7 +68,7 @@ func Run(parent context.Context, home, workspace string) (runErr error) {
 		return err
 	}
 	defer logFile.Close()
-	output := io.MultiWriter(logFile, os.Stdout)
+	output := io.MultiWriter(logFile, &terminalLogWriter{out: os.Stdout})
 	logger := bridgeLogger(output, credentials{})
 	defer func() {
 		if runErr != nil {
@@ -236,7 +236,7 @@ func (s *service) incoming(ctx context.Context, m discord.Message) {
 	}
 	if s.recordMessage(&next, m) && s.commitLocked(next) == nil {
 		s.last = time.Now()
-		s.logMessage("Discord message received", "gateway", m)
+		s.logMessage("Discord message received", "gateway", s.history[m.ChannelID].Name, m)
 	}
 }
 
@@ -350,7 +350,7 @@ func (s *service) handle(ctx context.Context, req Request) Response {
 			s.log.Warn("Discord send failed", "channel", ch.ID, "reply_to", req.ReplyTo, "error", err.Error())
 			return failure("discord_error", err)
 		}
-		s.logMessage("Discord message sent", "local", m)
+		s.logMessage("Discord message sent", "local", ch.Name, m)
 		return Response{Message: &m}
 	}
 

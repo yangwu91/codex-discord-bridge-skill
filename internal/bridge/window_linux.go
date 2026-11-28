@@ -11,7 +11,7 @@ func desktopAvailable() bool {
 	return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
 }
 
-func launchTerminal(_ context.Context, exe string, args ...string) (bool, error) {
+func launchTerminal(_ context.Context, exe, title string, args ...string) (bool, error) {
 	if !desktopAvailable() {
 		return false, nil
 	}
@@ -19,10 +19,10 @@ func launchTerminal(_ context.Context, exe string, args ...string) (bool, error)
 		name string
 		args []string
 	}{
-		{"gnome-terminal", []string{"--title=Codex Discord Bridge", "--"}},
+		{"gnome-terminal", []string{"--title=" + title, "--"}},
 		{"konsole", []string{"-e"}},
 		{"xfce4-terminal", []string{"--disable-server", "-x"}},
-		{"xterm", []string{"-T", "Codex Discord Bridge", "-e"}},
+		{"xterm", []string{"-T", title, "-e"}},
 	} {
 		path, err := exec.LookPath(terminal.name)
 		if err != nil {
@@ -37,3 +37,5 @@ func launchTerminal(_ context.Context, exe string, args ...string) (bool, error)
 	}
 	return false, errors.New("no supported Linux terminal could open a bridge window")
 }
+
+func closeLogTerminals(context.Context, []string) error { return nil }

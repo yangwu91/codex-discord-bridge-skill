@@ -34,6 +34,7 @@ type Message struct {
 	GuildID     ID         `json:"guild_id"`
 	ChannelID   ID         `json:"channel_id"`
 	AuthorID    ID         `json:"author_id"`
+	AuthorName  string     `json:"author_name,omitempty"`
 	Bot         bool       `json:"bot,omitempty"`
 	Webhook     bool       `json:"webhook,omitempty"`
 	Content     string     `json:"content"`
@@ -263,7 +264,8 @@ func ValidateMessage(body string, notify ID) error {
 func convert(m api.Message, guild ID) Message {
 	msg := Message{
 		ID: m.ID, GuildID: guild, ChannelID: m.ChannelID, AuthorID: m.Author.ID,
-		Bot: m.Author.Bot, Webhook: m.WebhookID != nil, Content: m.Content,
+		AuthorName: m.Author.EffectiveName(),
+		Bot:        m.Author.Bot, Webhook: m.WebhookID != nil, Content: m.Content,
 		Time: m.CreatedAt, Edited: m.EditedTimestamp, Pinned: m.Pinned, Nonce: string(m.Nonce),
 		Attachments: len(m.Attachments),
 	}

@@ -52,7 +52,7 @@ func startConnection(ctx context.Context, home, workspace string, background boo
 	}
 	mode, warning := "background", ""
 	if !background {
-		window, windowErr := launchTerminal(ctx, exe, runArgs(home, workspace)...)
+		window, windowErr := launchTerminal(ctx, exe, "Codex Discord Bridge", runArgs(home, workspace)...)
 		if windowErr != nil {
 			warning = windowErr.Error()
 		}
@@ -114,25 +114,6 @@ func launchDetached(exe string, args ...string) error {
 		return err
 	}
 	return cmd.Process.Release()
-}
-
-// OpenTerminal opens a live view of the existing bridge log.
-func OpenTerminal(ctx context.Context, home string) error {
-	if _, err := os.Stat(statePath(home, bridgeLogName)); err != nil {
-		return fmt.Errorf("open bridge log: %w", err)
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	shown, err := launchTerminal(ctx, exe, "--home", home, "logs", "--follow")
-	if err != nil {
-		return err
-	}
-	if !shown {
-		return errors.New("no desktop terminal is available; run logs --follow in your current terminal")
-	}
-	return nil
 }
 
 func Stop(ctx context.Context, home string) (Response, error) {

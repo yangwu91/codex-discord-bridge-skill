@@ -19,6 +19,7 @@ type historyCursor struct {
 type historyStatus struct {
 	Channel discord.ID `json:"channel_id"`
 	Parent  discord.ID `json:"parent_channel_id,omitempty"`
+	Name    string     `json:"name,omitempty"`
 	Through discord.ID `json:"through,omitempty"`
 	State   string     `json:"state"`
 	Error   string     `json:"error,omitempty"`
@@ -87,7 +88,8 @@ func (s *service) syncChannel(parent context.Context, id discord.ID, epoch uint6
 			return
 		}
 	}
-	s.history[id] = historyStatus{Channel: id, State: "syncing", Through: cursor.Through, epoch: epoch, tried: time.Now()}
+	s.history[id] = historyStatus{Channel: id, Name: s.history[id].Name,
+		State: "syncing", Through: cursor.Through, epoch: epoch, tried: time.Now()}
 	s.log.Info("Discord history sync started", "channel", id, "after", cursor.Through)
 	s.mu.Unlock()
 
@@ -112,6 +114,9 @@ func (s *service) syncChannel(parent context.Context, id discord.ID, epoch uint6
 		return
 	}
 	progress := s.history[id]
+	if ch.Name != "" {
+		progress.Name = ch.Name
+	}
 	connection := s.api.Connection()
 	if err == nil && (!connection.Ready || connection.Epoch != epoch) {
 		err = errors.New("Gateway changed during history recovery")
@@ -130,9 +135,9 @@ func (s *service) syncChannel(parent context.Context, id discord.ID, epoch uint6
 				s.last = time.Now()
 			}
 			for _, m := range received {
-				s.logMessage("Discord message received", "history", m)
+				s.logMessage("Discord message received", "history", ch.Name, m)
 			}
-			s.log.Info("Discord history sync finished", "channel", id,
+			s.log.Info("Discord history sync finished", "channel", id, "channel_name", ch.Name,
 				"received", len(received), "through", through)
 		}
 	}
@@ -140,7 +145,7 @@ func (s *service) syncChannel(parent context.Context, id discord.ID, epoch uint6
 		progress.State, progress.Through = "complete", through
 	} else {
 		progress.State, progress.Error = "incomplete", err.Error()
-		s.log.Warn("Discord history sync needs attention", "channel", id, "error", err.Error())
+		s.log.Warn("Discord history sync needs attention", "channel", id, "channel_name", progress.Name, "error", err.Error())
 	}
 	s.history[id] = progress
 	s.notifyLocked()

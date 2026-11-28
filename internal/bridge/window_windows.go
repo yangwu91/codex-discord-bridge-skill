@@ -13,7 +13,7 @@ func desktopAvailable() bool {
 	return windows.ProcessIdToSessionId(uint32(os.Getpid()), &session) == nil && session != 0
 }
 
-func launchTerminal(_ context.Context, exe string, args ...string) (bool, error) {
+func launchTerminal(_ context.Context, exe, title string, args ...string) (bool, error) {
 	if !desktopAvailable() {
 		return false, nil
 	}
@@ -25,11 +25,11 @@ func launchTerminal(_ context.Context, exe string, args ...string) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	title, err := windows.UTF16PtrFromString("Codex Discord Bridge")
+	windowTitle, err := windows.UTF16PtrFromString(title)
 	if err != nil {
 		return false, err
 	}
-	start := windows.StartupInfo{Title: title}
+	start := windows.StartupInfo{Title: windowTitle}
 	start.Cb = uint32(unsafe.Sizeof(start))
 	var proc windows.ProcessInformation
 	if err := windows.CreateProcess(app, command, nil, nil, false, windows.CREATE_NEW_CONSOLE, nil, nil, &start, &proc); err != nil {
@@ -39,3 +39,6 @@ func launchTerminal(_ context.Context, exe string, args ...string) (bool, error)
 	windows.CloseHandle(proc.Process)
 	return true, nil
 }
+
+// A viewer owns its new console, which closes when the viewer exits.
+func closeLogTerminals(context.Context, []string) error { return nil }

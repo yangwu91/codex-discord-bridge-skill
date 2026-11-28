@@ -406,7 +406,7 @@ func (s *service) deliverTask(ctx context.Context, ch discord.Channel, t task) e
 	})
 	if err == nil {
 		s.log.Info("Discord task reply recorded", "task", t.Origin.ID, "workspace", t.Workspace,
-			"action", result.Action, "channel", ch.ID, "message", sent.ID, "reply_to", t.Input.ID,
+			"action", result.Action, "channel", ch.ID, "channel_name", ch.Name, "message", sent.ID, "reply_to", t.Input.ID,
 			"waiting_for", recipient, "complete", recipient == 0, "body", sent.Content)
 	}
 	return err

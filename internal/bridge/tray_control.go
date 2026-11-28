@@ -64,7 +64,7 @@ func ensureTray(ctx context.Context, home string) (bool, error) {
 	}
 }
 
-// Quit stops the connection and exits the desktop tray.
+// Quit stops the connection, the log windows, and the desktop tray.
 func Quit(ctx context.Context, home string) (Response, error) {
 	if desktopTray {
 		response, err := trayCall(ctx, home, "quit")
@@ -78,5 +78,13 @@ func Quit(ctx context.Context, home string) (Response, error) {
 			return Response{}, err
 		}
 	}
-	return Stop(ctx, home)
+	return stopWithLogWindows(ctx, home)
+}
+
+func stopWithLogWindows(ctx context.Context, home string) (Response, error) {
+	result, err := Stop(ctx, home)
+	if err != nil || result.Error != "" {
+		return result, err
+	}
+	return result, stopLogWindows(ctx, home)
 }

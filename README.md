@@ -50,7 +50,7 @@ Download and extract the package for your platform. [GitHub Releases](https://gi
 | Windows x64 | `windows-amd64` and `.zip` | `powershell -NoProfile -File .\install.ps1` |
 | Linux x64 | `linux-amd64` and `.tar.gz` | `bash ./install.sh` |
 
-The installer puts the skill and the prebuilt bridge in `$HOME/.agents/skills/codex-discord/`. To update, select **Quit** or run `quit`, close any log windows, and run the installer from the new package. For older builds, use `stop`. The installer preserves your configuration, credentials, and channel state. [Codex skill locations](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
+The installer puts the skill and the prebuilt bridge in `$HOME/.agents/skills/codex-discord/`. To update, select **Quit** or run `quit`, close any remaining log windows, and run the installer from the new package. For older builds, use `stop`. The installer preserves your configuration, credentials, and channel state. [Codex skill locations](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
 
 ## 4. Configure the connection
 
@@ -91,11 +91,11 @@ In a Codex chat in the project you want to use, select `$codex-discord` and try 
 
 In the configured Discord channel, use the authorized account to select your bot from the `@` mention picker and send a request. The bridge starts a local Codex session in the workspace of the chat that last started it and posts back in the same discussion. To switch the workspace for newly received tasks, ask the skill to start the bridge from a chat in another project. Tasks already received keep their original workspace. Use Discord's **Reply** action on a follow-up to continue its session.
 
-On macOS, the bridge adds an icon to the menu bar. On Windows, look in the taskbar notification area or its overflow menu. Open the icon menu to **Connect** in the last selected workspace, **Stop** the connection, **Show Terminal** for live logs, **About** for the build version, or **Check for Updates** to open the latest GitHub release. Choose **Quit** to stop the bridge and remove the icon. The icon shows connecting, connected, reconnecting, catching-up, and stopped states.
+On macOS, the bridge adds an icon to the menu bar. On Windows, look in the taskbar notification area or its overflow menu. Open the icon menu to **Connect** in the last selected workspace, **Stop** the connection, **Show Terminal** for live logs, **About** for the build version, or **Check for Updates** to open the latest GitHub release. Choose **Quit** to stop the bridge, remove the icon, and close its dedicated log windows. The icon shows connecting, connected, reconnecting, catching-up, and stopped states.
 
 On a Linux desktop, the bridge opens a terminal with live logs. It tries GNOME Terminal, Konsole, Xfce Terminal, and xterm. Close the bridge terminal or press Ctrl+C to stop. On any platform, use `start --background` for a headless session. The connection normally stops after 60 minutes of inactivity. Set `idle_timeout_minutes` to `0` for an indefinite connection.
 
-The local log includes timestamps, message previews, workspace paths, Codex tool activity, sent replies, and history recovery. Bridge credentials are redacted. **Show Terminal** opens a log viewer, and closing the viewer ends that view.
+The terminal shows a timeline with event summaries, project names and indented message or command text. The local log keeps the structured records with full workspace paths and IDs. Use `logs --raw` to see those fields. Bridge credentials are redacted. Closing a **Show Terminal** window ends that view.
 
 When you use the executable directly, `start` and `run` use the shell's current directory by default. Use `--workspace "path to project"` to select a directory explicitly.
 
@@ -107,7 +107,7 @@ From the installed skill directory, run `./bin/codex-discord-bridge status` on m
 | --- | --- |
 | Check the bot connection | Run `status`. Look for `discord.ready` set to `true`. |
 | Check where tasks run | Run `status` and check `workspace`. Pending tasks also show their own workspace. |
-| View the log | Run `logs --lines 100` for recent entries or `logs --follow` for a live view. |
+| View the log | Run `logs --lines 100` for recent entries or `logs --follow` for a live view. Add `--raw` to see the original fields. |
 | Read or post a message | Run `read --limit 10` or pass the text to `send` on standard input. |
 | Recover messages after a disconnect | Run `sync`, then check `history_synced` and the individual channel results in `status`. |
 | Check why a connection failed | Read `state/bridge.log` and check the token, Message Content Intent, and any configured proxy. |

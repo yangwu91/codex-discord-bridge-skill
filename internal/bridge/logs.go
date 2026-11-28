@@ -3,6 +3,7 @@ package bridge
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -53,14 +54,23 @@ func logPreview(value string) string {
 	return value
 }
 
-func (s *service) logMessage(event, source string, m discord.Message) {
+func (s *service) logMessage(event, source, channel string, m discord.Message) {
 	s.log.Info(event, "source", source, "guild", m.GuildID, "channel", m.ChannelID,
-		"message", m.ID, "author", m.AuthorID, "reply_to", m.ReplyTo,
+		"channel_name", channel, "message", m.ID, "author", m.AuthorID, "author_name", m.AuthorName, "reply_to", m.ReplyTo,
 		"attachments", m.Attachments, "body", m.Content)
 }
 
-// Logs prints the recent log and optionally follows new entries until the viewer closes.
-func Logs(parent context.Context, home string, lines int, follow bool, out io.Writer) error {
+// Logs prints the recent log and optionally follows new entries.
+func Logs(parent context.Context, home string, lines int, follow, raw bool, out io.Writer) error {
+	return streamLogs(parent, home, lines, follow, raw, "", out)
+}
+
+func streamLogs(parent context.Context, home string, lines int, follow, raw bool, lease string, out io.Writer) (logErr error) {
+	if !raw {
+		display := &terminalLogWriter{out: out}
+		out = display
+		defer func() { logErr = errors.Join(logErr, display.flush()) }()
+	}
 	f, err := os.Open(statePath(home, bridgeLogName))
 	if err != nil {
 		return fmt.Errorf("open bridge log: %w", err)
@@ -87,6 +97,13 @@ func Logs(parent context.Context, home string, lines int, follow bool, out io.Wr
 		case <-tick.C:
 			if _, err := io.Copy(out, f); err != nil {
 				return err
+			}
+			if lease != "" {
+				if _, err := os.Stat(lease); errors.Is(err, os.ErrNotExist) {
+					return nil
+				} else if err != nil {
+					return err
+				}
 			}
 		}
 	}
