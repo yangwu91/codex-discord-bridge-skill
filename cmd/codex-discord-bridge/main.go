@@ -142,6 +142,9 @@ func run(args []string) int {
 	if req.Action == "wait" {
 		timeout += time.Duration(req.Timeout) * time.Second
 	}
+	if req.Action == "download" || len(req.Files) > 0 {
+		timeout += discord.AttachmentTransferTimeout
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	res, err := bridge.Call(ctx, dir, req)
@@ -182,6 +185,20 @@ func request(args []string) (bridge.Request, error) {
 		idFlag(flags, &req.ReplyTo, "reply-to", "reply to this message ID")
 		idFlag(flags, &req.NotifyAccount, "notify-account", "mention this configured reply account ID")
 		flags.BoolVar(&req.Notify, "notify-reply-account", false, "mention the reply account when exactly one is configured")
+		flags.Func("file", "add a local attachment (repeatable)", func(name string) error {
+			if name == "" {
+				return errors.New("expected a file path")
+			}
+			if len(req.Files) >= discord.MaxMessageAttachments {
+				return fmt.Errorf("Discord allows up to %d files per message", discord.MaxMessageAttachments)
+			}
+			absolute, err := filepath.Abs(name)
+			if err != nil {
+				return err
+			}
+			req.Files = append(req.Files, absolute)
+			return nil
+		})
 		// Keep the previous spelling working for existing command lines.
 		args = slices.Clone(args)
 		for i, arg := range args[1:] {
@@ -190,6 +207,11 @@ func request(args []string) (bridge.Request, error) {
 				args[i+1] = strings.Replace(arg, "notify-muse", "notify-reply-account", 1)
 			}
 		}
+	case "download":
+		idFlag(flags, &req.Channel, "channel", "Discord channel ID")
+		idFlag(flags, &req.MessageID, "message", "message containing the attachments")
+		idFlag(flags, &req.Attachment, "attachment", "download only this attachment ID")
+		flags.StringVar(&req.Directory, "dir", "", "destination directory (defaults to the current directory)")
 	case "wait":
 		idFlag(flags, &req.Channel, "channel", "Discord channel ID")
 		idFlag(flags, &req.ReplyTo, "reply-to", "require a direct Discord reply to this ID")
@@ -205,7 +227,25 @@ func request(args []string) (bridge.Request, error) {
 	if req.Action == "wait" && (req.Timeout < 1 || req.Timeout > 3600) {
 		return req, errors.New("wait timeout must be between 1 and 3600 seconds")
 	}
-	if req.Action == "send" || (req.Action == "remember" && req.MessageID == 0) {
+	if req.Action == "download" {
+		if req.MessageID == 0 {
+			return req, errors.New("download requires --message")
+		}
+		directory, err := filepath.Abs(req.Directory)
+		if err != nil {
+			return req, err
+		}
+		req.Directory = directory
+	}
+	readText := req.Action == "send" || (req.Action == "remember" && req.MessageID == 0)
+	if len(req.Files) > 0 {
+		input, err := os.Stdin.Stat()
+		if err != nil {
+			return req, err
+		}
+		readText = input.Mode()&os.ModeCharDevice == 0
+	}
+	if readText {
 		var err error
 		req.Text, err = bridge.ReadStdin(os.Stdin)
 		if err != nil {
@@ -260,6 +300,6 @@ func emit(res bridge.Response) int {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "Usage: codex-discord-bridge [--home DIR] <start|status|stop|quit|terminal|logs|version|read|send|wait|sync|notes|remember|organize|note-status|run> [options]")
+	fmt.Fprintln(os.Stderr, "Usage: codex-discord-bridge [--home DIR] <start|status|stop|quit|terminal|logs|version|read|send|download|wait|sync|notes|remember|organize|note-status|run> [options]")
 	fmt.Fprintln(os.Stderr, "Run a command with --help to see its options.")
 }

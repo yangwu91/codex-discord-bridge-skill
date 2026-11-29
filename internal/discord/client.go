@@ -2,6 +2,8 @@ package discord
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -30,21 +32,22 @@ import (
 type ID = snowflake.ID
 
 type Message struct {
-	ID          ID         `json:"id"`
-	GuildID     ID         `json:"guild_id"`
-	ChannelID   ID         `json:"channel_id"`
-	AuthorID    ID         `json:"author_id"`
-	AuthorName  string     `json:"author_name,omitempty"`
-	Bot         bool       `json:"bot,omitempty"`
-	Webhook     bool       `json:"webhook,omitempty"`
-	Content     string     `json:"content"`
-	Mentions    []ID       `json:"mentions,omitempty"`
-	ReplyTo     ID         `json:"reply_to,omitempty"`
-	Time        time.Time  `json:"time"`
-	Edited      *time.Time `json:"edited,omitempty"`
-	Pinned      bool       `json:"pinned,omitempty"`
-	Nonce       string     `json:"-"`
-	Attachments int        `json:"attachment_count,omitempty"`
+	ID          ID           `json:"id"`
+	GuildID     ID           `json:"guild_id"`
+	ChannelID   ID           `json:"channel_id"`
+	AuthorID    ID           `json:"author_id"`
+	AuthorName  string       `json:"author_name,omitempty"`
+	Bot         bool         `json:"bot,omitempty"`
+	Webhook     bool         `json:"webhook,omitempty"`
+	Content     string       `json:"content"`
+	Mentions    []ID         `json:"mentions,omitempty"`
+	ReplyTo     ID           `json:"reply_to,omitempty"`
+	Time        time.Time    `json:"time"`
+	Edited      *time.Time   `json:"edited,omitempty"`
+	Pinned      bool         `json:"pinned,omitempty"`
+	Nonce       string       `json:"-"`
+	Attachments int          `json:"attachment_count,omitempty"`
+	Files       []Attachment `json:"attachments,omitempty"`
 }
 
 func (m Message) Link() string {
@@ -79,6 +82,7 @@ type Proxy struct {
 
 type Client struct {
 	bot     *bot.Client
+	uploads rest.Client
 	http    *http.Transport
 	events  chan<- Event
 	ctx     context.Context
@@ -111,6 +115,9 @@ func New(ctx context.Context, token string, settings Proxy, observed chan<- Even
 	if err != nil {
 		return nil, errors.New("Discord Bot token format is invalid")
 	}
+	// File uploads share the same rate limits and transport, with time for larger bodies.
+	c.uploads = rest.NewClient(token, rest.WithLogger(logger), rest.WithRateLimiter(c.bot.Rest.RateLimiter()),
+		rest.WithHTTPClient(&http.Client{Transport: transport, Timeout: AttachmentTransferTimeout}))
 	// Construct the Gateway without an eager REST call so local status works during an outage.
 	c.bot.Gateway = gateway.New(token, c.bot.EventManager.HandleGatewayEvent,
 		gateway.WithLogger(logger),
@@ -226,11 +233,20 @@ func (c *Client) Pins(ctx context.Context, ch Channel, limit int) ([]Message, bo
 	return messages, page.HasMore, nil
 }
 
-func (c *Client) Send(ctx context.Context, ch Channel, reply, notify ID, body, nonce string) (Message, error) {
+func (c *Client) Send(ctx context.Context, ch Channel, reply, notify ID, body, nonce string, files ...UploadFile) (Message, error) {
 	mentions := &api.AllowedMentions{Parse: []api.AllowedMentionType{}, Roles: []ID{}, Users: []ID{}}
 	body = strings.TrimSpace(body)
-	if err := ValidateMessage(body, notify); err != nil {
-		return Message{}, err
+	if body != "" || len(files) == 0 {
+		if err := ValidateMessage(body, notify); err != nil {
+			return Message{}, err
+		}
+	}
+	if len(files) != 0 && nonce == "" {
+		var key [12]byte
+		if _, err := rand.Read(key[:]); err != nil {
+			return Message{}, err
+		}
+		nonce = hex.EncodeToString(key[:])
 	}
 	if notify != 0 {
 		mentions.Users = append(mentions.Users, notify)
@@ -240,9 +256,29 @@ func (c *Client) Send(ctx context.Context, ch Channel, reply, notify ID, body, n
 	if reply != 0 {
 		create.MessageReference = &api.MessageReference{MessageID: &reply, ChannelID: &ch.ID, FailIfNotExists: true}
 	}
-	m, err := c.bot.Rest.CreateMessage(ch.ID, create, rest.WithCtx(ctx))
+	var m *api.Message
+	var err error
+	if len(files) == 0 {
+		m, err = c.bot.Rest.CreateMessage(ch.ID, create, rest.WithCtx(ctx))
+	} else {
+		payload, err := attachmentPayload(ctx, create, files)
+		if err != nil {
+			return Message{}, err
+		}
+		if err = c.uploads.Do(rest.CreateMessage.Compile(nil, ch.ID), payload, &m, rest.WithCtx(ctx)); err != nil {
+			err = safeError(err)
+			var response *HTTPError
+			if errors.As(err, &response) && response.Status == http.StatusForbidden && response.Code == 50013 {
+				return Message{}, fmt.Errorf("Discord Bot needs Attach Files and permission to send in this channel: %w", err)
+			}
+			return Message{}, err
+		}
+	}
 	if err != nil {
 		return Message{}, safeError(err)
+	}
+	if m == nil {
+		return Message{}, errors.New("Discord returned no sent message")
 	}
 	return convert(*m, ch.GuildID), nil
 }
@@ -271,6 +307,13 @@ func convert(m api.Message, guild ID) Message {
 	}
 	for _, user := range m.Mentions {
 		msg.Mentions = append(msg.Mentions, user.ID)
+	}
+	for _, file := range m.Attachments {
+		attachment := Attachment{ID: file.ID, Filename: file.Filename, Size: int64(file.Size), url: file.URL}
+		if file.ContentType != nil {
+			attachment.ContentType = *file.ContentType
+		}
+		msg.Files = append(msg.Files, attachment)
 	}
 	ref := m.MessageReference
 	if m.Type == api.MessageTypeReply && ref != nil && ref.Type == api.MessageReferenceTypeDefault &&

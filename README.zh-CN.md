@@ -37,7 +37,7 @@ Bot 名称：Codex
 ## 2. 把 Bot 加入服务器
 
 1. 在应用的 **Installation** 设置中启用 **Guild Install**，并选择 **Discord Provided Link**。
-2. 在 **Default Install Settings → Guild Install** 添加 `bot`，授予 **View Channel**、**Read Message History** 和 **Send Messages**。使用子区时再加上 **Send Messages in Threads**。
+2. 在 **Default Install Settings → Guild Install** 添加 `bot`，授予 **View Channel**、**Read Message History** 和 **Send Messages**。要上传文件，加上 **Attach Files**。使用子区时加上 **Send Messages in Threads**。
 3. 打开安装链接，选 **Add to server**，将 Bot 加入你有权管理的服务器。目标频道也要允许 Bot 访问，尤其是私有频道。
 
 ## 3. 安装 Codex Skill
@@ -98,6 +98,19 @@ Linux 桌面会打开终端显示实时日志，依次尝试 GNOME Terminal、Ko
 终端按时间显示事件和项目名称，消息正文、命令和错误另起行缩进。本机日志文件保留完整工作区路径和消息 ID 等结构化字段，可用 `logs --raw` 查看。桥接凭据会脱敏。关闭 **Show Terminal** 打开的窗口即结束查看。
 
 直接在终端调用时，`start` 和 `run` 默认使用终端当前目录。可用 `--workspace "项目路径"` 指定目录。
+
+### 收发附件
+
+可以用 `$codex-discord` 把指定的本机文件发到配置过的频道，也可以给一条 Discord 消息链接，让 Skill 下载其中的附件。已有 Bot 上传时需要 **Attach Files** 和发送权限，下载使用 **View Channel** 和 **Read Message History**。[Discord 权限](https://docs.discord.com/developers/topics/permissions)
+
+```bash
+./bin/codex-discord-bridge send --file "/absolute/path/report.csv"
+./bin/codex-discord-bridge download --channel CHANNEL_ID --message MESSAGE_ID --dir "/absolute/path/downloads"
+```
+
+`--file` 可以重复使用。说明文字从标准输入传入，可用 `--reply-to` 把文件发回原讨论。Discord 的发送请求总上限为 25 MiB，单个文件还受 Discord 的上传额度限制。[Discord 消息接口](https://docs.discord.com/developers/resources/message#create-message)
+
+用 `read --message` 查看附件 ID、名称和大小。`download` 默认下载该消息的全部附件，可用 `--attachment ID` 指定一个。命令行默认保存到当前目录。遇到重名时会加数字后缀，返回实际保存路径和 SHA-256。下载时会从原消息获取有效的签名链接。[Discord 附件链接](https://docs.discord.com/developers/reference#signed-attachment-cdn-urls)
 
 ## 命令行与排障
 

@@ -37,7 +37,7 @@ Avatar PNG: [OPTIONAL_LOCAL_FILE_PATH]
 ## 2. Add the bot to your server
 
 1. In the application's **Installation** settings, enable **Guild Install** and select **Discord Provided Link**.
-2. Under **Default Install Settings → Guild Install**, add the `bot` scope. Select **View Channel**, **Read Message History**, and **Send Messages**. Add **Send Messages in Threads** if you want to use threads.
+2. Under **Default Install Settings → Guild Install**, add the `bot` scope. Select **View Channel**, **Read Message History**, and **Send Messages**. Add **Attach Files** for uploads and **Send Messages in Threads** for thread replies.
 3. Open the installation link, choose **Add to server**, and authorize the bot on a server you can manage. Check the target channel's permissions too, especially for private channels.
 
 ## 3. Install the Codex skill
@@ -98,6 +98,19 @@ On a Linux desktop, the bridge opens a terminal with live logs. It tries GNOME T
 The terminal shows a timeline with event summaries, project names and indented message or command text. The local log keeps the structured records with full workspace paths and IDs. Use `logs --raw` to see those fields. Bridge credentials are redacted. Closing a **Show Terminal** window ends that view.
 
 When you use the executable directly, `start` and `run` use the shell's current directory by default. Use `--workspace "path to project"` to select a directory explicitly.
+
+### Send and download attachments
+
+Ask `$codex-discord` to send a specific local file to a configured channel, or to download the attachments from a Discord message link. An existing bot needs **Attach Files** and send permission for uploads. Downloads use **View Channel** and **Read Message History**. [Discord permissions](https://docs.discord.com/developers/topics/permissions)
+
+```bash
+./bin/codex-discord-bridge send --file "/absolute/path/report.csv"
+./bin/codex-discord-bridge download --channel CHANNEL_ID --message MESSAGE_ID --dir "/absolute/path/downloads"
+```
+
+Repeat `--file` to attach several files. Pipe caption text on standard input and use `--reply-to` to post in the original discussion. Discord limits the entire send request to 25 MiB and applies its per-file limit. [Discord message creation](https://docs.discord.com/developers/resources/message#create-message)
+
+`read --message` lists attachment IDs, names, and sizes. Download every attachment in a message or select one with `--attachment ID`. The CLI defaults to the current directory. It gives duplicate names a numeric suffix and reports each saved file's path and SHA-256. It refreshes signed links from the original message at download time. [Discord attachment URLs](https://docs.discord.com/developers/reference#signed-attachment-cdn-urls)
 
 ## Command line and troubleshooting
 

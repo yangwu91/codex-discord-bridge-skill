@@ -1,6 +1,6 @@
 ---
 name: codex-discord
-description: 在本机 Codex 操作 Discord 频道时使用。支持自然语言启停桥接、查询连接和补收、读取与发送消息、等待指定回复，以及按频道维护协作笔记。
+description: 在本机 Codex 操作 Discord 频道时使用。支持启停桥接、查询连接和补收、收发消息、上传和下载附件、等待指定回复，以及按频道维护协作笔记。
 ---
 
 # Codex Discord Bridge
@@ -28,6 +28,13 @@ description: 在本机 Codex 操作 Discord 频道时使用。支持自然语言
 5. 续接时查同频道笔记是否更新。已发请求和已收结果按当时口径审核。规则冲突、过期或来源待复核时，查看笔记中的原消息及同频道近期消息。仍无法判定时提出具体问题，同时推进独立可做的部分。
 
 Discord 派单要求授权用户在配置的频道真实提及 @Codex。桥接保存原讨论和本机 Codex 会话。每轮追问发给一个账号，该账号直接回复对应消息时才续接任务。查看待完成任务用 `status`。
+
+## 收发附件
+
+- 把用户指定的本机文件上传到已配置频道，用 `send --channel ID --file "文件绝对路径"`。可重复使用 `--file`，也可用 `--reply-to ID` 把文件发到原讨论。说明文字从标准输入传入，只传附件时用空标准输入。
+- 用 `read --channel ID --message ID` 查附件名称、大小和 ID。收到一条 Discord 消息链接时，可从链接末尾取得频道 ID 和消息 ID。
+- 下载该消息的附件，用 `download --channel ID --message ID --dir "目标目录绝对路径"`。用 `--attachment ID` 指定其中一个。没指定保存位置时，使用当前 Codex 会话的工作区。查看返回的 `downloads` 核对实际路径和 SHA-256。
+- 上传需要目标频道的 **Attach Files** 和发送权限。下载需要频道读取和历史权限。[Discord 权限](https://docs.discord.com/developers/topics/permissions)
 
 ## 频道笔记
 

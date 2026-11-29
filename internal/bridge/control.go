@@ -42,18 +42,22 @@ type Request struct {
 	Text          string     `json:"text,omitempty"`
 	Job           string     `json:"job,omitempty"`
 	Workspace     string     `json:"workspace,omitempty"`
+	Files         []string   `json:"files,omitempty"`
+	Attachment    discord.ID `json:"attachment_id,omitempty"`
+	Directory     string     `json:"directory,omitempty"`
 }
 
 type Response struct {
-	Status   *Status            `json:"status,omitempty"`
-	Messages *[]discord.Message `json:"messages,omitempty"`
-	Message  *discord.Message   `json:"message,omitempty"`
-	Code     string             `json:"code,omitempty"`
-	Error    string             `json:"error,omitempty"`
-	Mode     string             `json:"launch_mode,omitempty"`
-	Warning  string             `json:"warning,omitempty"`
-	Note     *noteView          `json:"note,omitempty"`
-	NoteJob  *noteJobStatus     `json:"note_job,omitempty"`
+	Status    *Status            `json:"status,omitempty"`
+	Messages  *[]discord.Message `json:"messages,omitempty"`
+	Message   *discord.Message   `json:"message,omitempty"`
+	Code      string             `json:"code,omitempty"`
+	Error     string             `json:"error,omitempty"`
+	Mode      string             `json:"launch_mode,omitempty"`
+	Warning   string             `json:"warning,omitempty"`
+	Note      *noteView          `json:"note,omitempty"`
+	NoteJob   *noteJobStatus     `json:"note_job,omitempty"`
+	Downloads []DownloadedFile   `json:"downloads,omitempty"`
 }
 
 type Status struct {

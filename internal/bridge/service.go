@@ -29,7 +29,8 @@ type discordAPI interface {
 	History(context.Context, discord.Channel, discord.ID, int) ([]discord.Message, error)
 	Message(context.Context, discord.Channel, discord.ID) (discord.Message, error)
 	Pins(context.Context, discord.Channel, int) ([]discord.Message, bool, error)
-	Send(context.Context, discord.Channel, discord.ID, discord.ID, string, string) (discord.Message, error)
+	Send(context.Context, discord.Channel, discord.ID, discord.ID, string, string, ...discord.UploadFile) (discord.Message, error)
+	DownloadAttachment(context.Context, discord.Attachment, io.Writer) error
 }
 
 type service struct {
@@ -46,6 +47,7 @@ type service struct {
 	stateError    string
 	runner        turnRunner
 	turnActive    bool
+	transfers     int
 	stopping      bool
 	startedAt     time.Time
 	history       map[discord.ID]historyStatus
@@ -243,7 +245,7 @@ func (s *service) incoming(ctx context.Context, m discord.Message) {
 func (s *service) idleExpired(now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cfg.IdleMinutes == 0 || s.turnActive || now.Sub(s.last) < time.Duration(s.cfg.IdleMinutes)*time.Minute {
+	if s.cfg.IdleMinutes == 0 || s.turnActive || s.transfers > 0 || now.Sub(s.last) < time.Duration(s.cfg.IdleMinutes)*time.Minute {
 		return false
 	}
 	s.stopping = true
@@ -313,7 +315,7 @@ func (s *service) handle(ctx context.Context, req Request) Response {
 		return s.queueLocalNote(req)
 	case "note-status":
 		return s.noteJobStatus(req.Job)
-	case "read", "send", "wait":
+	case "read", "send", "wait", "download":
 	default:
 		return failure("invalid_request", errors.New("unknown control command"))
 	}
@@ -325,6 +327,24 @@ func (s *service) handle(ctx context.Context, req Request) Response {
 	s.mu.Unlock()
 	if !bound {
 		return failure("state_error", errors.New("cannot bind this Bot to the saved bridge state; check status"))
+	}
+	if req.Action == "download" || (req.Action == "send" && len(req.Files) > 0) {
+		s.mu.Lock()
+		if s.stopping {
+			s.mu.Unlock()
+			return failure("stopping", errors.New("bridge is shutting down"))
+		}
+		s.transfers++
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			s.transfers--
+			s.last = time.Now()
+			s.mu.Unlock()
+		}()
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, discord.AttachmentTransferTimeout)
+		defer cancel()
 	}
 
 	if req.Channel == 0 {
@@ -338,20 +358,7 @@ func (s *service) handle(ctx context.Context, req Request) Response {
 		return failure("discord_error", err)
 	}
 	if req.Action == "send" {
-		notify := discord.ID(0)
-		if req.Notify || req.NotifyAccount != 0 {
-			notify, err = s.cfg.selectReplyAccount(req.NotifyAccount)
-			if err != nil {
-				return failure("invalid_request", err)
-			}
-		}
-		m, err := s.api.Send(ctx, ch, req.ReplyTo, notify, req.Text, "")
-		if err != nil {
-			s.log.Warn("Discord send failed", "channel", ch.ID, "reply_to", req.ReplyTo, "error", err.Error())
-			return failure("discord_error", err)
-		}
-		s.logMessage("Discord message sent", "local", ch.Name, m)
-		return Response{Message: &m}
+		return s.sendLocalMessage(ctx, ch, req)
 	}
 
 	if err := s.api.CheckHistory(ctx, ch); err != nil {
@@ -359,6 +366,9 @@ func (s *service) handle(ctx context.Context, req Request) Response {
 	}
 	if req.Action == "wait" {
 		return s.wait(ctx, ch, req)
+	}
+	if req.Action == "download" {
+		return s.downloadFiles(ctx, ch, req)
 	}
 	if req.MessageID != 0 {
 		m, err := s.api.Message(ctx, ch, req.MessageID)

@@ -205,6 +205,8 @@ type testDiscord struct {
 	epoch      uint64
 	messages   map[discord.ID][]discord.Message
 	sent       []discord.Message
+	uploaded   []string
+	fileData   map[discord.ID]string
 	page       func(discord.ID) error
 	names      map[discord.ID]string
 	parents    map[discord.ID]discord.ID
@@ -252,17 +254,38 @@ func (d *testDiscord) Message(_ context.Context, ch discord.Channel, id discord.
 func (d *testDiscord) Pins(context.Context, discord.Channel, int) ([]discord.Message, bool, error) {
 	return nil, false, nil
 }
-func (d *testDiscord) Send(_ context.Context, ch discord.Channel, reply, notify discord.ID, body, nonce string) (discord.Message, error) {
+func (d *testDiscord) Send(_ context.Context, ch discord.Channel, reply, notify discord.ID, body, nonce string, files ...discord.UploadFile) (discord.Message, error) {
 	if notify != 0 {
 		body = "<@" + notify.String() + "> " + strings.TrimSpace(body)
 	}
 	m := discord.Message{
 		ID: max(reply+1, 200+discord.ID(len(d.sent))), GuildID: ch.GuildID, ChannelID: ch.ID,
 		AuthorID: d.bot, Bot: true, ReplyTo: reply, Content: body, Nonce: nonce,
+		Attachments: len(files),
+	}
+	for i, file := range files {
+		data, err := io.ReadAll(file.Reader)
+		if err != nil {
+			return discord.Message{}, err
+		}
+		d.uploaded = append(d.uploaded, string(data))
+		m.Files = append(m.Files, discord.Attachment{ID: 500 + discord.ID(i), Filename: file.Filename, Size: file.Size})
 	}
 	d.sent = append(d.sent, m)
 	d.messages[ch.ID] = append([]discord.Message{m}, d.messages[ch.ID]...)
 	return m, nil
+}
+
+func (d *testDiscord) DownloadAttachment(_ context.Context, file discord.Attachment, out io.Writer) error {
+	body, ok := d.fileData[file.ID]
+	if !ok {
+		return fmt.Errorf("mock attachment %s absent", file.ID)
+	}
+	n, err := io.WriteString(out, body)
+	if err == nil && int64(n) != file.Size {
+		return io.ErrUnexpectedEOF
+	}
+	return err
 }
 
 func openTestService(t *testing.T, home string, cfg Config, api discordAPI, runner turnRunner) *service {
