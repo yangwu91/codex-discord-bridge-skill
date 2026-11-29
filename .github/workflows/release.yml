@@ -8,19 +8,21 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    uses: ./.github/workflows/ci.yml
-
   publish:
-    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: codex-discord-bridge
-          path: dist
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: false
+      - run: go test ./...
+      - name: Build versioned installation packages
+        run: bash scripts/package.sh dist "$GITHUB_REF_NAME"
       - name: Verify build assets and prepare archive checksums
         working-directory: dist
         run: |
