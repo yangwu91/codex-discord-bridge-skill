@@ -209,9 +209,11 @@ func (s *service) incoming(ctx context.Context, m discord.Message) {
 		s.mu.Lock()
 		parent = s.state.Threads[m.ChannelID]
 		s.mu.Unlock()
-		if parent == 0 && m.ID > s.firstID() && m.AuthorID == s.cfg.UserID && !m.Bot && mentioned(m, me) {
-			if mode, _ := noteIntent(m, me); mode != "" || removeMention(m.Content, me) == "" {
-				return
+		if parent == 0 && m.ID > s.firstID() && mentioned(m, me) {
+			if m.AuthorID == s.cfg.UserID && !m.Bot {
+				if mode, _ := noteIntent(m, me); mode != "" {
+					return
+				}
 			}
 			ch, err := s.api.Channel(ctx, s.cfg.GuildID, m.ChannelID)
 			if err == nil && s.cfg.taskChannel(ch.Parent) {

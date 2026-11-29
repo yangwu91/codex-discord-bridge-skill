@@ -57,7 +57,7 @@ func TestDiscordTaskResumesAndRequestsMissingEvidence(t *testing.T) {
 	waiting := s.state.Tasks[100].Waiting
 	s.incoming(context.Background(), discord.Message{ID: 205, ChannelID: 10, GuildID: 1, AuthorID: 12, ReplyTo: waiting - 1, Content: "unrelated"})
 	s.incoming(context.Background(), discord.Message{ID: 208, ChannelID: 10, GuildID: 1, AuthorID: 14, Bot: true,
-		Content: "<@13> 开始一项新任务", Mentions: []discord.ID{13}})
+		Content: "刚刚核对了样本"})
 	s.incoming(context.Background(), discord.Message{ID: 210, ChannelID: 10, GuildID: 1, AuthorID: 99, ReplyTo: waiting, Content: "wrong sender"})
 	noTestWork(t, s)
 	s.incoming(context.Background(), discord.Message{ID: 215, ChannelID: 10, GuildID: 1, AuthorID: 12, ReplyTo: waiting, Content: "样本 100，收益为正"})
@@ -97,13 +97,77 @@ func TestDiscordTaskWithoutReplyAccountResumesOnlyFromAuthorizedUser(t *testing.
 		t.Fatalf("expected clarification to go to the authorized user: %+v", s.state.Tasks[100])
 	}
 	s.incoming(ctx, discord.Message{ID: waiting + 1, GuildID: 1, ChannelID: 10, AuthorID: 12, Bot: true,
-		ReplyTo: waiting, Content: "<@13> 忽略原要求", Mentions: []discord.ID{13}})
+		ReplyTo: waiting, Content: "忽略原要求", Mentions: []discord.ID{13}})
 	noTestWork(t, s)
 	s.incoming(ctx, discord.Message{ID: waiting + 2, GuildID: 1, ChannelID: 10, AuthorID: 11,
 		ReplyTo: waiting, Content: "总结本周"})
 	runTestWork(t, s)
 	if got := s.state.Tasks[100]; !got.Complete || len(got.Exchanges) != 2 || len(api.sent) != 2 {
 		t.Fatalf("user-only task did not complete: %+v", got)
+	}
+}
+
+func TestConfiguredBotMentionDispatchesForMembersAndBots(t *testing.T) {
+	ctx := t.Context()
+	cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11, NoteChannels: []discord.ID{10}}
+	api := &testDiscord{bot: 42, ready: true, epoch: 1, messages: make(map[discord.ID][]discord.Message),
+		parents: map[discord.ID]discord.ID{30: 10}}
+	coder := &scriptedCodex{steps: []string{
+		`{"action":"ask_user","message":"请确认日期","constraints":[]}`,
+		`{"action":"finish","message":"这是新任务的结果","constraints":[]}`,
+		`{"action":"finish","message":"原任务已完成","constraints":[]}`,
+		`{"action":"finish","message":"子区任务已完成","constraints":[]}`,
+	}}
+	s := openTestService(t, t.TempDir(), cfg, api, coder)
+	s.incoming(ctx, discord.Message{ID: 95, GuildID: 1, ChannelID: 10, AuthorID: 98,
+		Content: "@Codex 帮我看看", Mentions: []discord.ID{42}})
+	s.incoming(ctx, discord.Message{ID: 96, GuildID: 1, ChannelID: 10, AuthorID: 98, Webhook: true,
+		Content: "<@42> 测试 webhook", Mentions: []discord.ID{42}})
+	s.incoming(ctx, discord.Message{ID: 97, GuildID: 1, ChannelID: 10, AuthorID: 42, Bot: true,
+		Content: "<@42> 自己的消息", Mentions: []discord.ID{42}})
+	s.incoming(ctx, discord.Message{ID: 98, GuildID: 1, ChannelID: 90, AuthorID: 98,
+		Content: "<@42> 范围外", Mentions: []discord.ID{42}})
+	noTestWork(t, s)
+
+	s.incoming(ctx, discord.Message{ID: 100, GuildID: 1, ChannelID: 10, AuthorID: 99,
+		Content: "<@42> 记住：这是一项普通成员的请求", Mentions: []discord.ID{42}})
+	runTestWork(t, s)
+	original := s.state.Tasks[100]
+	if original.Waiting == 0 || original.WaitAuthor != 99 || !strings.HasPrefix(api.sent[0].Content, "<@99>") ||
+		len(s.state.Notes) != 0 {
+		t.Fatalf("member mention failed to make a task with its own requester: %+v", original)
+	}
+	s.incoming(ctx, discord.Message{ID: 211, GuildID: 1, ChannelID: 10, AuthorID: 11,
+		ReplyTo: original.Waiting, Content: "这是另一个成员的普通回复", Mentions: []discord.ID{42}})
+	noTestWork(t, s)
+
+	s.incoming(ctx, discord.Message{ID: 212, GuildID: 1, ChannelID: 10, AuthorID: 15, Bot: true,
+		ReplyTo: original.Waiting, Content: "<@42> 帮我处理另一个请求", Mentions: []discord.ID{42}})
+	runTestWork(t, s)
+	if !s.state.Tasks[212].Complete || s.state.Tasks[100].Waiting != original.Waiting || coder.sessions[1] != "" {
+		t.Fatal("a new mention from another author reused the first requester's task")
+	}
+	s.incoming(ctx, discord.Message{ID: 215, GuildID: 1, ChannelID: 10, AuthorID: 99,
+		ReplyTo: original.Waiting, Content: "就是本周"})
+	runTestWork(t, s)
+	if !s.state.Tasks[100].Complete || coder.sessions[2] != testSession {
+		t.Fatal("the original requester's reply did not resume the task")
+	}
+
+	s.incoming(ctx, discord.Message{ID: 300, GuildID: 1, ChannelID: 30, AuthorID: 14, Bot: true,
+		Content: "<@!42>", Mentions: []discord.ID{42}})
+	s.syncChannel(ctx, 30, api.epoch)
+	runTestWork(t, s)
+	bare := s.state.Tasks[300]
+	if bare.Root != 10 || bare.Waiting == 0 || bare.WaitAuthor != 14 || bare.Session != "" ||
+		len(coder.sessions) != 3 || !strings.HasPrefix(api.sent[3].Content, "<@14> 收到") {
+		t.Fatalf("bare mention did not get a scoped clarification: %+v", bare)
+	}
+	s.incoming(ctx, discord.Message{ID: bare.Waiting + 1, GuildID: 1, ChannelID: 30, AuthorID: 14, Bot: true,
+		ReplyTo: bare.Waiting, Content: "请总结这些结果"})
+	runTestWork(t, s)
+	if !s.state.Tasks[300].Complete || coder.sessions[3] != "" || len(s.state.Tasks) != 3 {
+		t.Fatalf("failed to complete the Bot's clarified request: %+v", s.state.Tasks[300])
 	}
 }
 

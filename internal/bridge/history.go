@@ -167,7 +167,7 @@ func (s *service) recordMessage(state *runtimeState, m discord.Message) bool {
 		return false
 	}
 	state.Seen[m.ID] = m.ChannelID
-	if !m.Webhook && (m.AuthorID == s.cfg.UserID || slices.Contains(s.cfg.ReplyAccountIDs, m.AuthorID)) {
+	if !m.Webhook && (mentioned(m, state.Bot) || m.ReplyTo != 0) {
 		state.Inbox[m.ID] = inboxMessage{Message: m, Workspace: s.workspace}
 	}
 	return !m.Webhook

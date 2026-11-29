@@ -39,6 +39,8 @@ func TestRecoveryMergesLiveEventsAndKeepsCursorOnFailure(t *testing.T) {
 	s = newTestService(t, home, cfg, api, coder)
 	live := user(base + 400)
 	offline := user(base + 30)
+	offline.AuthorID = 29
+	offline.Bot = true
 	reply := discord.Message{ID: base + 25, GuildID: 1, ChannelID: 10, AuthorID: 12, ReplyTo: waiting, Content: "结果已回报"}
 	api.messages[10] = []discord.Message{live}
 	for id := base + 150; id >= base+40; id-- {

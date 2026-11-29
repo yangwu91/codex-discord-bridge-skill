@@ -16,7 +16,7 @@ Guide and release downloads: https://github.com/yangwu91/codex-discord-bridge-sk
 
 Discord server: [YOUR_SERVER_NAME]
 Discord channel: [YOUR_CHANNEL_NAME_OR_LINK]
-Bot name: Codex
+Bot name: [YOUR_BOT_NAME]
 Avatar PNG: [OPTIONAL_LOCAL_FILE_PATH]
 
 1. Read the guide and identify this computer's platform. Download the matching installation package from the latest GitHub Release, verify it against SHA256SUMS, and run its installer. Keep any existing configuration, credentials, and state.
@@ -54,7 +54,7 @@ The installer puts the skill and the prebuilt bridge in `$HOME/.agents/skills/co
 
 ## 4. Configure the connection
 
-In Discord's user settings, enable **Developer Mode**. Use **Copy Server ID**, **Copy Channel ID**, and **Copy User ID** in the right-click menus. Copy the server ID, the target text channel ID, and your own user ID for dispatching tasks. [How to copy Discord IDs](https://support.discord.com/hc/en-us/articles/206346498-Where-can-I-find-my-User-Server-Message-ID)
+In Discord's user settings, enable **Developer Mode**. Use **Copy Server ID**, **Copy Channel ID**, and **Copy User ID** in the right-click menus. Copy the server ID, the target text channel ID, and your own user ID for authorizing channel note updates. [How to copy Discord IDs](https://support.discord.com/hc/en-us/articles/206346498-Where-can-I-find-my-User-Server-Message-ID)
 
 Edit `config.json` in the installed skill directory and replace each placeholder. For an older installation package, follow the configuration example bundled with it.
 
@@ -67,7 +67,7 @@ Edit `config.json` in the installed skill directory and replace each placeholder
 }
 ```
 
-Leave `reply_account_ids` as `[]` or omit it for normal use. Add the IDs of any Discord members or bots you want Codex to consult. Each follow-up is addressed to one account, which can continue that task by replying directly to the follow-up message. New tasks are started by the authorized user.
+Leave `reply_account_ids` as `[]` or omit it for normal use. Add the IDs of any Discord members or bots you want Codex to consult. Each follow-up is addressed to one account, which can continue that task by replying directly to the follow-up message. The configured `user_id` authorizes channel note updates.
 
 Create `private/credentials.json` inside the skill directory and paste the bot token there on your machine.
 
@@ -89,7 +89,7 @@ In a Codex chat in the project you want to use, select `$codex-discord` and try 
 - “Show the notes for this Discord channel.”
 - “Stop the Discord bridge.”
 
-In the configured Discord channel, use the authorized account to select your bot from the `@` mention picker and send a request. The bridge starts a local Codex session in the workspace of the chat that last started it and posts back in the same discussion. To switch the workspace for newly received tasks, ask the skill to start the bridge from a chat in another project. Tasks already received keep their original workspace. Use Discord's **Reply** action on a follow-up to continue its session.
+In a configured task channel, any member or other bot can mention the connected bridge bot to request a task. Select the bot in Discord's `@` picker. The bridge matches its Discord ID, so the bot can have any name. A mention by itself gets a reply asking for the task details. The bridge runs requests in the workspace selected by the chat that last started it and replies in the same discussion. It directs clarification to the requester. Use Discord's **Reply** action on that message to continue the task. Start the bridge from a chat in another project to switch the workspace for new tasks.
 
 On macOS, the bridge adds an icon to the menu bar. On Windows, look in the taskbar notification area or its overflow menu. Open the icon menu to **Connect** in the last selected workspace, **Stop** the connection, **Show Terminal** for live logs, **About** for the build version, or **Check for Updates** to open the latest GitHub release. Choose **Quit** to stop the bridge, remove the icon, and close its dedicated log windows. The icon shows connecting, connected, reconnecting, catching-up, and stopped states.
 
