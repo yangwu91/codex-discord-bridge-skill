@@ -13,7 +13,8 @@ import (
 type inboxMessage struct {
 	// Keep the original message fields at the top level for existing inbox entries.
 	discord.Message
-	Workspace string `json:"workspace,omitempty"`
+	Workspace string         `json:"workspace,omitempty"`
+	Intent    *mentionIntent `json:"intent,omitempty"`
 }
 
 type runtimeState struct {

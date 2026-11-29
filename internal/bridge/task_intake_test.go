@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -19,11 +20,19 @@ func runTestIntakes(t *testing.T, s *service) {
 	t.Helper()
 	for {
 		s.mu.Lock()
+		var entry inboxMessage
 		var job task
 		if s.prepareWorkLocked() {
 			job = s.nextIntakeLocked()
+			if job.Origin.ID == 0 {
+				entry = s.nextMentionLocked()
+			}
 		}
 		s.mu.Unlock()
+		if entry.ID != 0 {
+			s.runMention(t.Context(), entry)
+			continue
+		}
 		if job.Origin.ID == 0 {
 			return
 		}
@@ -42,17 +51,23 @@ func TestMentionReceiptsDescribeTheActualBlockerAndIgnorePureAcknowledgements(t 
 	}}
 	s := openTestService(t, t.TempDir(), cfg, api, coder)
 	s.classifier = classifierFunc(func(_ context.Context, prompt, _ string) (string, error) {
-		input := prompt[strings.LastIndexByte(prompt, '\n')+1:]
+		var input struct {
+			Text        string `json:"text"`
+			Attachments int    `json:"attachment_count"`
+		}
+		if err := json.Unmarshal([]byte(prompt[strings.LastIndexByte(prompt, '\n')+1:]), &input); err != nil {
+			return "", err
+		}
 		switch {
-		case strings.Contains(input, "核对私有报告"):
+		case strings.Contains(input.Text, "核对私有报告"):
 			return `{"kind":"task","title":"核对私有报告"}`, nil
-		case strings.Contains(input, "收到，请统计"):
+		case strings.Contains(input.Text, "收到，请统计"):
 			return `{"kind":"task","title":"统计数据"}`, nil
-		case strings.Contains(input, "收到，结果已同步"):
+		case strings.Contains(input.Text, "收到，结果已同步"):
 			return `{"kind":"info","title":""}`, nil
-		case strings.Contains(input, `"attachment_count":1`):
+		case input.Attachments == 1:
 			return `{"kind":"info","title":""}`, nil
-		case strings.Contains(input, "谢谢你，我已经收悉"):
+		case strings.Contains(input.Text, "谢谢你，我已经收悉"):
 			return `{"kind":"ack","title":""}`, nil
 		default:
 			return `{"kind":"task","title":"整理公开报告"}`, nil
@@ -119,5 +134,55 @@ func TestMentionReceiptsDescribeTheActualBlockerAndIgnorePureAcknowledgements(t 
 	if len(api.notices) != 7 || api.notices[4].ReplyTo != 100 || api.notices[5].ReplyTo != 110 ||
 		api.notices[5].Content != "收到，「统计数据」开始。" || len(coder.sessions) != 3 || s.status().ActiveWork != nil {
 		t.Fatalf("task work or start notices did not follow the queue: %+v", api.notices)
+	}
+}
+
+func TestReceiptComparesRepeatedInformationWithTheRepliedMessage(t *testing.T) {
+	for _, example := range []struct {
+		name, original string
+		wantReceipts   int
+	}{
+		{"same deadline", "交付改到周五", 0},
+		{"changed deadline", "交付安排在周三", 1},
+	} {
+		t.Run(example.name, func(t *testing.T) {
+			cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11}
+			api := &testDiscord{bot: 13, ready: true, epoch: 1, messages: make(map[discord.ID][]discord.Message)}
+			s := openTestService(t, t.TempDir(), cfg, api, &scriptedCodex{})
+			for id := discord.ID(100); id > 90; id-- {
+				api.messages[10] = append(api.messages[10], discord.Message{ID: id, GuildID: 1, ChannelID: 10, AuthorID: 23, Content: "无关对话"})
+			}
+			api.messages[10] = append(api.messages[10], discord.Message{
+				ID: 50, GuildID: 1, ChannelID: 10, AuthorID: 12, Content: example.original,
+			})
+			s.classifier = classifierFunc(func(_ context.Context, prompt, _ string) (string, error) {
+				var data struct {
+					Text      string          `json:"text"`
+					RepliedTo discord.ID      `json:"replied_to"`
+					Prior     []mentionSource `json:"prior_messages"`
+				}
+				if err := json.Unmarshal([]byte(prompt[strings.LastIndexByte(prompt, '\n')+1:]), &data); err != nil {
+					return "", err
+				}
+				if data.Text != "收到，交付改到周五" || data.RepliedTo != 50 {
+					return "", fmt.Errorf("unexpected message supplied for classification: %+v", data)
+				}
+				for _, prior := range data.Prior {
+					if prior.ID == 50 && prior.Text == "交付改到周五" {
+						return `{"kind":"ack","title":""}`, nil
+					}
+					if prior.ID == 50 && prior.Text == "交付安排在周三" {
+						return `{"kind":"info","title":""}`, nil
+					}
+				}
+				return "", fmt.Errorf("the replied message was absent from the context")
+			})
+			s.incoming(t.Context(), discord.Message{ID: 120, GuildID: 1, ChannelID: 10, AuthorID: 15,
+				ReplyTo: 50, Content: "<@13> 收到，交付改到周五", Mentions: []discord.ID{13}})
+			noTestWork(t, s)
+			if len(api.notices) != example.wantReceipts || (len(api.notices) > 0 && api.notices[0].Content != "收到") {
+				t.Fatalf("unexpected response to a deadline acknowledgement: %+v", api.notices)
+			}
+		})
 	}
 }

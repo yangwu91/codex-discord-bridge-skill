@@ -161,7 +161,16 @@ func (s *service) routeTasksLocked() error {
 			continue
 		}
 		tagged := taskMentioned(m, next.Bot)
-		if tagged && m.Attachments == 0 && plainAcknowledgement(taskMessageText(m, next.Bot)) {
+		classify := s.needsMentionClassification(&next, m)
+		if classify && m.Attachments == 0 && plainAcknowledgement(taskMessageText(m, next.Bot)) {
+			delete(next.Inbox, id)
+			changed = true
+			continue
+		}
+		if classify && entry.Intent == nil {
+			continue
+		}
+		if entry.Intent != nil && entry.Intent.Kind == intentAck {
 			delete(next.Inbox, id)
 			changed = true
 			continue
@@ -171,7 +180,8 @@ func (s *service) routeTasksLocked() error {
 			continue
 		}
 		if !matched && tagged {
-			next.Tasks[m.ID] = task{Origin: m, Root: root, Workspace: workspace, Input: m, Intake: &taskIntake{}}
+			intake := &taskIntake{Kind: entry.Intent.Kind, Title: entry.Intent.Title}
+			next.Tasks[m.ID] = task{Origin: m, Root: root, Workspace: workspace, Input: m, Intake: intake}
 		}
 		delete(next.Inbox, id)
 		changed = true
@@ -182,6 +192,11 @@ func (s *service) routeTasksLocked() error {
 	return nil
 }
 
+func (s *service) waitingForReply(t task, m discord.Message) bool {
+	return t.Origin.ChannelID == m.ChannelID && t.Waiting == m.ReplyTo &&
+		t.WaitAuthor == m.AuthorID && s.taskAllowed(t)
+}
+
 func (s *service) routeReply(state *runtimeState, m discord.Message) (matched, pending bool) {
 	if m.ReplyTo == 0 || m.ID <= m.ReplyTo {
 		return false, false
@@ -190,7 +205,7 @@ func (s *service) routeReply(state *runtimeState, m discord.Message) (matched, p
 		if t.Origin.ChannelID != m.ChannelID {
 			continue
 		}
-		if t.Waiting == m.ReplyTo && t.WaitAuthor == m.AuthorID && s.taskAllowed(t) &&
+		if s.waitingForReply(t, m) &&
 			(strings.TrimSpace(m.Content) != "" || m.Attachments > 0) {
 			t.Input, t.Waiting, t.WaitAuthor = m, 0, 0
 			state.Tasks[id] = t
