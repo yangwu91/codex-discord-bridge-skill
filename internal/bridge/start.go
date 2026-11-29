@@ -8,10 +8,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"github.com/yangwu91/codex-discord-bridge-skill/internal/codex"
 )
 
-func Start(ctx context.Context, home, workspace string, background bool) (Response, error) {
-	result, err := startConnection(ctx, home, workspace, background || desktopTray)
+func Start(ctx context.Context, home, workspace, sandboxOverride string, background bool) (Response, error) {
+	result, err := startConnection(ctx, home, workspace, sandboxOverride, background || desktopTray)
 	if err != nil || result.Error != "" || background || !desktopTray {
 		return result, err
 	}
@@ -25,19 +27,23 @@ func Start(ctx context.Context, home, workspace string, background bool) (Respon
 	return result, nil
 }
 
-func startConnection(ctx context.Context, home, workspace string, background bool) (Response, error) {
+func startConnection(ctx context.Context, home, workspace, sandboxOverride string, background bool) (Response, error) {
 	if err := validateWorkspace(workspace); err != nil {
-		return Response{}, err
-	}
-	status, err := activateWorkspace(ctx, home, workspace)
-	if err == nil {
-		return status, nil
-	}
-	if !errors.Is(err, ErrStopped) {
 		return Response{}, err
 	}
 	cfg, err := LoadConfig(home)
 	if err != nil {
+		return Response{}, err
+	}
+	sandbox, err := cfg.selectSandbox(sandboxOverride)
+	if err != nil {
+		return Response{}, err
+	}
+	status, err := activateWorkspace(ctx, home, workspace, sandbox)
+	if err == nil {
+		return status, nil
+	}
+	if !errors.Is(err, ErrStopped) {
 		return Response{}, err
 	}
 	if _, err = loadCredentials(home, cfg); err != nil {
@@ -52,7 +58,7 @@ func startConnection(ctx context.Context, home, workspace string, background boo
 	}
 	mode, warning := "background", ""
 	if !background {
-		window, windowErr := launchTerminal(ctx, exe, "Codex Discord Bridge", runArgs(home, workspace)...)
+		window, windowErr := launchTerminal(ctx, exe, "Codex Discord Bridge", runArgs(home, workspace, sandbox)...)
 		if windowErr != nil {
 			warning = windowErr.Error()
 		}
@@ -61,7 +67,7 @@ func startConnection(ctx context.Context, home, workspace string, background boo
 		}
 	}
 	if mode == "background" {
-		if err := launchDetached(exe, runArgs(home, workspace)...); err != nil {
+		if err := launchDetached(exe, runArgs(home, workspace, sandbox)...); err != nil {
 			return Response{}, err
 		}
 	}
@@ -71,7 +77,7 @@ func startConnection(ctx context.Context, home, workspace string, background boo
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		status, err = activateWorkspace(deadline, home, workspace)
+		status, err = activateWorkspace(deadline, home, workspace, sandbox)
 		if err == nil {
 			status.Mode, status.Warning = mode, warning
 			return status, nil
@@ -97,14 +103,18 @@ func validateWorkspace(workspace string) error {
 	return nil
 }
 
-func activateWorkspace(ctx context.Context, home, workspace string) (Response, error) {
+func activateWorkspace(ctx context.Context, home, workspace string, sandbox codex.SandboxMode) (Response, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	return Call(ctx, home, Request{Action: "set-workspace", Workspace: workspace})
+	result, err := Call(ctx, home, Request{Action: "set-workspace", Workspace: workspace, SandboxMode: string(sandbox)})
+	if err == nil && result.Error == "" && (result.Status == nil || result.Status.SandboxMode != string(sandbox)) {
+		return result, errors.New("running bridge did not accept the sandbox mode; stop it and start the updated release")
+	}
+	return result, err
 }
 
-func runArgs(home, workspace string) []string {
-	return []string{"--home", home, "run", "--workspace", workspace}
+func runArgs(home, workspace string, sandbox codex.SandboxMode) []string {
+	return []string{"--home", home, "run", "--workspace", workspace, "--sandbox", string(sandbox)}
 }
 
 func launchDetached(exe string, args ...string) error {

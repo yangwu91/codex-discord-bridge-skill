@@ -40,6 +40,7 @@ type service struct {
 	cancel        context.CancelFunc
 	mu            sync.Mutex
 	workspace     string
+	sandbox       codex.SandboxMode
 	last          time.Time
 	changed       chan struct{}
 	log           *slog.Logger
@@ -55,7 +56,7 @@ type service struct {
 	notesMu       sync.Mutex
 }
 
-func Run(parent context.Context, home, workspace string) (runErr error) {
+func Run(parent context.Context, home, workspace, sandboxOverride string) (runErr error) {
 	lock, err := acquire(home)
 	if errors.Is(err, errRunning) {
 		fmt.Println(err)
@@ -78,6 +79,10 @@ func Run(parent context.Context, home, workspace string) (runErr error) {
 		}
 	}()
 	cfg, err := LoadConfig(home)
+	if err != nil {
+		return err
+	}
+	sandbox, err := cfg.selectSandbox(sandboxOverride)
 	if err != nil {
 		return err
 	}
@@ -108,7 +113,7 @@ func Run(parent context.Context, home, workspace string) (runErr error) {
 		}
 	}
 	s := &service{
-		cfg: cfg, home: home, api: api, cancel: stop, workspace: workspace, last: time.Now(),
+		cfg: cfg, home: home, api: api, cancel: stop, workspace: workspace, sandbox: sandbox, last: time.Now(),
 		changed: make(chan struct{}), state: state, log: logger,
 		runner: codex.Runner{Executable: cfg.CodexCLI, OnActivity: func(activity codex.Activity) {
 			attrs := []any{"workspace", activity.Workspace, "session", activity.Session,
@@ -126,7 +131,7 @@ func Run(parent context.Context, home, workspace string) (runErr error) {
 func (s *service) run(ctx context.Context, events <-chan discord.Event) error {
 	s.log.Info("Bridge started", "version", Version, "guild", s.cfg.GuildID,
 		"channel", s.cfg.ChannelID, "workspace", s.workspace, "socks5", s.cfg.SOCKS5 != "",
-		"idle_minutes", s.cfg.IdleMinutes)
+		"idle_minutes", s.cfg.IdleMinutes, "sandbox_mode", string(s.sandbox))
 	server, stopped, err := serveControl(ctx, s.home, s.handle)
 	if err != nil {
 		return err
@@ -265,7 +270,7 @@ func (s *service) statusLocked() Status {
 	synced, history := s.historyStatusesLocked()
 	return Status{
 		Running: true, PID: os.Getpid(), Guild: s.cfg.GuildID, Channel: s.cfg.ChannelID,
-		Workspace:  s.workspace,
+		Workspace: s.workspace, SandboxMode: string(s.sandbox),
 		Connection: s.api.Connection(), IdleMinutes: s.cfg.IdleMinutes, LastActive: &last, Proxy: s.cfg.SOCKS5 != "",
 		CodexActive: s.turnActive, Stopping: s.stopping, Tasks: s.taskStatusesLocked(), StateError: s.stateError,
 		HistorySynced: synced, History: history,
@@ -273,9 +278,17 @@ func (s *service) statusLocked() Status {
 	}
 }
 
-func (s *service) setWorkspace(workspace string) Response {
+func (s *service) setWorkspace(workspace, sandboxOverride string) Response {
 	if err := validateWorkspace(workspace); err != nil {
 		return failure("invalid_request", err)
+	}
+	var sandbox codex.SandboxMode
+	if sandboxOverride != "" {
+		mode, err := codex.ParseSandboxMode(sandboxOverride)
+		if err != nil {
+			return failure("invalid_request", err)
+		}
+		sandbox = mode
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -292,6 +305,10 @@ func (s *service) setWorkspace(workspace string) Response {
 		s.workspace, s.last = workspace, time.Now()
 		s.log.Info("Workspace selected for new Discord tasks", "workspace", workspace, "previous", previous)
 	}
+	if sandbox != "" && s.sandbox != sandbox {
+		s.sandbox, s.last = sandbox, time.Now()
+		s.log.Info("Codex sandbox selected", "workspace", workspace, "sandbox_mode", string(sandbox))
+	}
 	status := s.statusLocked()
 	return Response{Status: &status}
 }
@@ -302,7 +319,7 @@ func (s *service) handle(ctx context.Context, req Request) Response {
 		status := s.status()
 		return Response{Status: &status}
 	case "set-workspace":
-		return s.setWorkspace(req.Workspace)
+		return s.setWorkspace(req.Workspace, req.SandboxMode)
 	case "stop":
 		s.mu.Lock()
 		s.stopping = true

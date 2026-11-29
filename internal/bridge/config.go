@@ -13,19 +13,21 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yangwu91/codex-discord-bridge-skill/internal/codex"
 	"github.com/yangwu91/codex-discord-bridge-skill/internal/discord"
 )
 
 type Config struct {
-	GuildID         discord.ID   `json:"guild_id"`
-	ChannelID       discord.ID   `json:"channel_id"`
-	UserID          discord.ID   `json:"user_id"`
-	ReplyAccountIDs []discord.ID `json:"reply_account_ids,omitempty"`
-	TaskChannels    []discord.ID `json:"task_channel_ids"`
-	NoteChannels    []discord.ID `json:"note_channel_ids"`
-	CodexCLI        string       `json:"codex_cli"`
-	IdleMinutes     int          `json:"idle_timeout_minutes"`
-	SOCKS5          string       `json:"socks5_address"`
+	GuildID         discord.ID        `json:"guild_id"`
+	ChannelID       discord.ID        `json:"channel_id"`
+	UserID          discord.ID        `json:"user_id"`
+	ReplyAccountIDs []discord.ID      `json:"reply_account_ids,omitempty"`
+	TaskChannels    []discord.ID      `json:"task_channel_ids"`
+	NoteChannels    []discord.ID      `json:"note_channel_ids"`
+	CodexCLI        string            `json:"codex_cli"`
+	SandboxMode     codex.SandboxMode `json:"sandbox_mode"`
+	IdleMinutes     int               `json:"idle_timeout_minutes"`
+	SOCKS5          string            `json:"socks5_address"`
 }
 
 type credentials struct {
@@ -82,6 +84,11 @@ func LoadConfig(home string) (Config, error) {
 	if cfg.IdleMinutes < 0 || cfg.IdleMinutes > int((1<<63-1)/time.Minute) {
 		return cfg, errors.New("idle_timeout_minutes must be a nonnegative number of minutes")
 	}
+	mode, err := codex.ParseSandboxMode(string(cfg.SandboxMode))
+	if err != nil {
+		return cfg, fmt.Errorf("sandbox_mode in config.json: %w", err)
+	}
+	cfg.SandboxMode = mode
 	if cfg.SOCKS5 != "" {
 		host, port, err := net.SplitHostPort(cfg.SOCKS5)
 		portNum, portErr := strconv.ParseUint(port, 10, 16)
@@ -90,6 +97,13 @@ func LoadConfig(home string) (Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+func (cfg Config) selectSandbox(override string) (codex.SandboxMode, error) {
+	if strings.TrimSpace(override) == "" {
+		return cfg.SandboxMode, nil
+	}
+	return codex.ParseSandboxMode(override)
 }
 
 func (cfg Config) selectReplyAccount(preferred discord.ID) (discord.ID, error) {

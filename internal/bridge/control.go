@@ -45,6 +45,7 @@ type Request struct {
 	Files         []string   `json:"files,omitempty"`
 	Attachment    discord.ID `json:"attachment_id,omitempty"`
 	Directory     string     `json:"directory,omitempty"`
+	SandboxMode   string     `json:"sandbox_mode,omitempty"`
 }
 
 type Response struct {
@@ -66,6 +67,7 @@ type Status struct {
 	Guild         discord.ID         `json:"guild_id,omitempty"`
 	Channel       discord.ID         `json:"channel_id,omitempty"`
 	Workspace     string             `json:"workspace,omitempty"`
+	SandboxMode   string             `json:"sandbox_mode,omitempty"`
 	Connection    discord.Connection `json:"discord"`
 	IdleMinutes   int                `json:"idle_timeout_minutes"`
 	LastActive    *time.Time         `json:"last_activity,omitempty"`

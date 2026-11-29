@@ -6,6 +6,7 @@
   "task_channel_ids": [],
   "note_channel_ids": null,
   "codex_cli": "",
+  "sandbox_mode": "read-only",
   "idle_timeout_minutes": 60,
   "socks5_address": ""
 }

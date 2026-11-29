@@ -54,7 +54,7 @@ The installer puts the skill and the prebuilt bridge in `$HOME/.agents/skills/co
 
 ## 4. Configure the connection
 
-In Discord's user settings, enable **Developer Mode**. Use **Copy Server ID**, **Copy Channel ID**, and **Copy User ID** in the right-click menus. Copy the server ID, the target text channel ID, and your own user ID for authorizing channel note updates. [How to copy Discord IDs](https://support.discord.com/hc/en-us/articles/206346498-Where-can-I-find-my-User-Server-Message-ID)
+In Discord's user settings, enable **Developer Mode**. Use **Copy Server ID**, **Copy Channel ID**, and **Copy User ID** in the right-click menus. Copy the server ID, the target text channel ID, and your own user ID to authorize channel note updates and writable Codex turns. [How to copy Discord IDs](https://support.discord.com/hc/en-us/articles/206346498-Where-can-I-find-my-User-Server-Message-ID)
 
 Edit `config.json` in the installed skill directory and replace each placeholder. For an older installation package, follow the configuration example bundled with it.
 
@@ -63,11 +63,12 @@ Edit `config.json` in the installed skill directory and replace each placeholder
   "guild_id": "SERVER_ID",
   "channel_id": "CHANNEL_ID",
   "user_id": "YOUR_USER_ID",
-  "reply_account_ids": []
+  "reply_account_ids": [],
+  "sandbox_mode": "read-only"
 }
 ```
 
-Leave `reply_account_ids` as `[]` or omit it for normal use. Add the IDs of any Discord members or bots you want Codex to consult. Each follow-up is addressed to one account, which can continue that task by replying directly to the follow-up message. The configured `user_id` authorizes channel note updates.
+Leave `reply_account_ids` as `[]` or omit it for normal use. Add the IDs of any Discord members or bots you want Codex to consult. Each follow-up is addressed to one account, which can continue that task by replying directly to the follow-up message.
 
 Create `private/credentials.json` inside the skill directory and paste the bot token there on your machine.
 
@@ -98,6 +99,18 @@ On a Linux desktop, the bridge opens a terminal with live logs. It tries GNOME T
 The terminal shows a timeline with event summaries, project names and indented message or command text. The local log keeps the structured records with full workspace paths and IDs. Use `logs --raw` to see those fields. Bridge credentials are redacted. Closing a **Show Terminal** window ends that view.
 
 When you use the executable directly, `start` and `run` use the shell's current directory by default. Use `--workspace "path to project"` to select a directory explicitly.
+
+### Choose permissions for Discord tasks
+
+Set `sandbox_mode` in `config.json`. The default is `read-only`. Use `workspace-write` to edit project files or `full-access` to use Codex's `danger-full-access` mode, which removes filesystem sandbox restrictions. [Codex sandbox modes](https://learn.chatgpt.com/docs/sandboxing#configure-defaults)
+
+```bash
+./bin/codex-discord-bridge start --sandbox full-access
+```
+
+`start` and `run` accept `--sandbox` to select the mode for that run. A change applies to subsequent turns. The configured mode supplies the default for the next launch, including **Connect** from the tray. Check `sandbox_mode` in `status` and the effective access in each turn's log.
+
+Writable modes apply to a task started by the configured `user_id` when that user supplies the current message. Requests from other members and turns triggered by collaborators' replies use read-only mode.
 
 ### Send and download attachments
 

@@ -299,7 +299,7 @@ func performTrayAction(ctx context.Context, home, action string) error {
 		if err := readJSON(statePath(home, workspaceName), &workspace); err != nil {
 			return errors.New("start the bridge from a Codex workspace first")
 		}
-		result, err = startConnection(ctx, home, workspace, true)
+		result, err = startConnection(ctx, home, workspace, "", true)
 	case "stop":
 		result, err = Stop(ctx, home)
 	case "quit":

@@ -15,10 +15,11 @@ func TestRunnerStartsAndResumesTheRecordedCodexSession(t *testing.T) {
 set -eu
 test "$1" = "exec"
 test "$2" = "--json"
+test "$7" = "--sandbox"
 input=$(cat)
 case "$input" in
-  first) test "$9" = "--output-schema"; test -f "${10}" ;;
-  next) test "$9" = "resume"; test "${10}" = "` + id + `" ;;
+  first) test "$8" = "read-only"; test "$9" = "--output-schema"; test -f "${10}" ;;
+  next) test "$8" = "danger-full-access"; test "$9" = "resume"; test "${10}" = "` + id + `" ;;
   *) exit 1 ;;
 esac
 printf '%s\n' '{"type":"thread.started","thread_id":"` + id + `"}' \
@@ -35,13 +36,16 @@ printf '%s\n' '{"type":"thread.started","thread_id":"` + id + `"}' \
 	var activities []Activity
 	runner := Runner{Executable: cli, OnActivity: func(activity Activity) { activities = append(activities, activity) }}
 	var saved string
-	for _, prompt := range []string{"first", "next"} {
-		result, err := runner.Turn(context.Background(), root, saved, prompt, `{"type":"object"}`, func(session string) error {
+	for _, turn := range []struct {
+		prompt  string
+		sandbox SandboxMode
+	}{{"first", ReadOnly}, {"next", FullAccess}} {
+		result, err := runner.Turn(context.Background(), root, saved, turn.prompt, `{"type":"object"}`, turn.sandbox, func(session string) error {
 			saved = session
 			return nil
 		})
 		if err != nil || result != "mock decision" || saved != id {
-			t.Fatalf("turn %s got %q, %q, %v", prompt, result, saved, err)
+			t.Fatalf("turn %s got %q, %q, %v", turn.prompt, result, saved, err)
 		}
 	}
 	if len(activities) != 4 || activities[0].Workspace != root || activities[0].Session != id ||

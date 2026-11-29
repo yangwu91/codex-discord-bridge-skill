@@ -31,14 +31,18 @@ type Activity struct {
 
 var sessionIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-func (r Runner) Turn(ctx context.Context, workspace, session, prompt, schema string, record func(string) error) (string, error) {
+func (r Runner) Turn(ctx context.Context, workspace, session, prompt, schema string, sandbox SandboxMode, record func(string) error) (string, error) {
+	mode, err := ParseSandboxMode(string(sandbox))
+	if err != nil {
+		return "", err
+	}
 	exe, err := resolve(r.Executable)
 	if err != nil {
 		return "", err
 	}
 	args := []string{
 		"exec", "--json", "--skip-git-repo-check", "--ignore-user-config",
-		"-c", `approval_policy="never"`, "-c", `sandbox_mode="read-only"`,
+		"-c", `approval_policy="never"`, "--sandbox", mode.cliValue(),
 	}
 	if session != "" {
 		if !sessionIDPattern.MatchString(session) {

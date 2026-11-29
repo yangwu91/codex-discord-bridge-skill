@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yangwu91/codex-discord-bridge-skill/internal/codex"
 	"github.com/yangwu91/codex-discord-bridge-skill/internal/discord"
 )
 
@@ -180,6 +181,9 @@ func TestStartSwitchesWorkspaceAndPreservesReceivedTasks(t *testing.T) {
 	}
 	second := t.TempDir()
 	cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11}
+	if err := writeJSON(filepath.Join(home, "config.json"), cfg); err != nil {
+		t.Fatal(err)
+	}
 	api := &testDiscord{bot: 13, ready: true, epoch: 1, messages: make(map[discord.ID][]discord.Message)}
 	coder := &scriptedCodex{steps: []string{
 		`{"action":"ask_user","message":"请补充日期","constraints":[]}`,
@@ -195,7 +199,7 @@ func TestStartSwitchesWorkspaceAndPreservesReceivedTasks(t *testing.T) {
 	defer server.Close()
 	start := func(workspace string) *Status {
 		t.Helper()
-		result, err := Start(ctx, home, workspace, true)
+		result, err := Start(ctx, home, workspace, "", true)
 		if err != nil || result.Error != "" || result.Status == nil || result.Status.Workspace != workspace {
 			t.Fatalf("start with %q returned %+v, %v", workspace, result, err)
 		}
@@ -215,7 +219,7 @@ func TestStartSwitchesWorkspaceAndPreservesReceivedTasks(t *testing.T) {
 	if switched.PID != initial.PID || len(switched.Tasks) != 1 || switched.Tasks[0].Workspace != first {
 		t.Fatalf("workspace switch replaced the pending task or process: %+v", switched)
 	}
-	if _, err := Start(ctx, home, filepath.Join(second, "missing"), true); err == nil || s.status().Workspace != second {
+	if _, err := Start(ctx, home, filepath.Join(second, "missing"), "", true); err == nil || s.status().Workspace != second {
 		t.Fatal("an invalid workspace replaced the active selection")
 	}
 	dispatch(120)
@@ -243,10 +247,11 @@ type scriptedCodex struct {
 	steps      []string
 	workspaces []string
 	sessions   []string
+	sandboxes  []codex.SandboxMode
 	prompts    []string
 }
 
-func (c *scriptedCodex) Turn(_ context.Context, workspace, session, prompt, schema string, record func(string) error) (string, error) {
+func (c *scriptedCodex) Turn(_ context.Context, workspace, session, prompt, schema string, sandbox codex.SandboxMode, record func(string) error) (string, error) {
 	if !json.Valid([]byte(schema)) {
 		return "", fmt.Errorf("invalid output schema")
 	}
@@ -256,6 +261,7 @@ func (c *scriptedCodex) Turn(_ context.Context, workspace, session, prompt, sche
 	index := len(c.sessions)
 	c.workspaces = append(c.workspaces, workspace)
 	c.sessions = append(c.sessions, session)
+	c.sandboxes = append(c.sandboxes, sandbox)
 	c.prompts = append(c.prompts, prompt)
 	if index >= len(c.steps) {
 		return "", fmt.Errorf("unexpected Codex turn")
@@ -370,8 +376,12 @@ func newTestService(t *testing.T, home string, cfg Config, api discordAPI, runne
 	if err != nil {
 		t.Fatal(err)
 	}
+	sandbox, err := codex.ParseSandboxMode(string(cfg.SandboxMode))
+	if err != nil {
+		t.Fatal(err)
+	}
 	return &service{
-		home: home, cfg: cfg, api: api, runner: runner, state: state, workspace: home,
+		home: home, cfg: cfg, api: api, runner: runner, state: state, workspace: home, sandbox: sandbox,
 		log: bridgeLogger(io.Discard, credentials{}), last: time.Now(), changed: make(chan struct{}),
 		history: make(map[discord.ID]historyStatus), syncRequested: make(chan struct{}, 1),
 	}

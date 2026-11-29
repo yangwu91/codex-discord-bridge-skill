@@ -15,6 +15,7 @@ import (
 
 	"github.com/disgoorg/snowflake/v2"
 
+	"github.com/yangwu91/codex-discord-bridge-skill/internal/codex"
 	"github.com/yangwu91/codex-discord-bridge-skill/internal/discord"
 )
 
@@ -225,7 +226,7 @@ func (s *service) summarizeNotes(ctx context.Context, job noteJob, doc *noteDocu
 	if err := validateWorkspace(job.Workspace); err != nil {
 		return err
 	}
-	raw, err := s.runner.Turn(ctx, job.Workspace, "", guide+string(data), noteSchema, func(string) error { return nil })
+	raw, err := s.runner.Turn(ctx, job.Workspace, "", guide+string(data), noteSchema, codex.ReadOnly, func(string) error { return nil })
 	if err != nil {
 		return err
 	}

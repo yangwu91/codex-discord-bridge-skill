@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yangwu91/codex-discord-bridge-skill/internal/codex"
 	"github.com/yangwu91/codex-discord-bridge-skill/internal/discord"
 )
 
@@ -27,8 +28,8 @@ func TestIdleUsesConfigAndDefersForCodexTurn(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg, err := LoadConfig(home)
-		if err != nil || cfg.IdleMinutes != scenario.want {
-			t.Fatalf("idle timeout = %d, %v", cfg.IdleMinutes, err)
+		if err != nil || cfg.IdleMinutes != scenario.want || cfg.SandboxMode != codex.ReadOnly {
+			t.Fatalf("idle timeout = %d, sandbox = %s, %v", cfg.IdleMinutes, cfg.SandboxMode, err)
 		}
 		s := service{cfg: cfg, last: last, turnActive: true}
 		threshold := time.Duration(cfg.IdleMinutes) * time.Minute
@@ -39,6 +40,66 @@ func TestIdleUsesConfigAndDefersForCodexTurn(t *testing.T) {
 		if s.idleExpired(last.Add(threshold-time.Second)) || s.idleExpired(last.Add(threshold)) != (scenario.want > 0) {
 			t.Fatal("idle timeout did not respect the configured threshold")
 		}
+	}
+}
+
+func TestSandboxOverrideOnlyElevatesOwnerTurns(t *testing.T) {
+	ctx := t.Context()
+	home := t.TempDir()
+	workspace := t.TempDir()
+	cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11, ReplyAccountIDs: []discord.ID{12}, SandboxMode: codex.WorkspaceWrite}
+	config := filepath.Join(home, "config.json")
+	if err := writeJSON(config, cfg); err != nil {
+		t.Fatal(err)
+	}
+	api := &testDiscord{bot: 13, ready: true, epoch: 1, messages: make(map[discord.ID][]discord.Message)}
+	coder := &scriptedCodex{steps: []string{
+		`{"action":"ask_reply_account","message":"请回报结果","constraints":[]}`,
+		`{"action":"finish","message":"已核对成员请求","constraints":[]}`,
+		`{"action":"ask_user","message":"请确认下一步","constraints":[]}`,
+		`{"action":"finish","message":"已核对发起人的补充","constraints":[]}`,
+	}}
+	s := openTestService(t, home, cfg, api, coder)
+	server, _, err := serveControl(ctx, home, s.handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	start := func(override string, want codex.SandboxMode) {
+		t.Helper()
+		result, err := Start(ctx, home, workspace, override, true)
+		if err != nil || result.Error != "" || result.Status == nil || result.Status.SandboxMode != string(want) {
+			t.Fatalf("start with %q returned %+v, %v", override, result, err)
+		}
+	}
+	start("", codex.WorkspaceWrite)
+	start("danger-full-access", codex.FullAccess)
+	if _, err := Start(ctx, home, workspace, "unknown", true); err == nil ||
+		s.status().SandboxMode != string(codex.FullAccess) {
+		t.Fatal("invalid sandbox changed the running bridge")
+	}
+
+	for _, message := range []discord.Message{
+		{ID: 100, ChannelID: 10, GuildID: 1, AuthorID: 11, Content: "<@13> 修改项目", Mentions: []discord.ID{13}},
+		{ID: 110, ChannelID: 10, GuildID: 1, AuthorID: 33, Content: "<@13> 检查项目", Mentions: []discord.ID{13}},
+	} {
+		s.incoming(ctx, message)
+		runTestWork(t, s)
+	}
+	waiting := s.state.Tasks[100].Waiting
+	s.incoming(ctx, discord.Message{ID: 250, ChannelID: 10, GuildID: 1, AuthorID: 12,
+		ReplyTo: waiting, Content: "结果已回报"})
+	runTestWork(t, s)
+
+	start("read-only", codex.ReadOnly)
+	s.incoming(ctx, discord.Message{ID: 260, ChannelID: 10, GuildID: 1, AuthorID: 11,
+		ReplyTo: s.state.Tasks[100].Waiting, Content: "请核对补充材料"})
+	runTestWork(t, s)
+	if want := []codex.SandboxMode{codex.FullAccess, codex.ReadOnly, codex.ReadOnly, codex.ReadOnly}; !slices.Equal(coder.sandboxes, want) {
+		t.Fatalf("turn sandbox modes = %v, want %v", coder.sandboxes, want)
+	}
+	if parsed, err := LoadConfig(home); err != nil || parsed.SandboxMode != codex.WorkspaceWrite {
+		t.Fatalf("the saved default changed: %v, %v", parsed.SandboxMode, err)
 	}
 }
 

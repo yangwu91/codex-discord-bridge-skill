@@ -12,6 +12,8 @@ description: 在本机 Codex 操作 Discord 频道时使用。支持启停桥接
 ## 启停和补收
 
 - “打开 Discord 桥接”用 `start --workspace "绝对路径"`，传入调用 Skill 的 Codex 会话的本机工作区路径，包括会话使用的 Git 工作树路径。macOS 菜单栏和 Windows 通知区域默认显示状态图标，Linux 桌面默认打开终端。无桌面可加 `--background`。直接在终端使用 `start` 或 `run` 时，默认采用终端当前目录。
+- 需要为本次启动指定权限时，在命令后加 `--sandbox read-only`、`--sandbox workspace-write` 或 `--sandbox full-access`。常用默认值可写入 `config.json` 的 `sandbox_mode`，默认只读。启动参数对本次运行的后续回合生效，`status` 显示当前选定模式。
+- 工作区可写或 Full Access 用于配置的 `user_id` 本人派发并续接的回合。其他成员的任务和协作账号的回报按只读模式处理。
 - Bridge 已运行时，再调用 `start` 即可为新收到的派单切换工作区。已接收的派单在各自原工作区运行，直接回复追问可续接原会话。
 - “看看连接状态”调用 `status`。核对 `workspace`、`running`、`discord.ready` 和 `history_synced`。查看每个频道的 `history` 状态、错误、待完成任务和笔记请求。
 - “补收离线消息”调用 `sync`，然后用 `status` 跟进补收完成或具体失败。普通离线消息用 `read` 查看。

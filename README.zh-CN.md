@@ -63,11 +63,12 @@ Bot 名称：[你的 Bot 名称]
   "guild_id": "服务器的数字ID",
   "channel_id": "频道的数字ID",
   "user_id": "你的Discord用户ID",
-  "reply_account_ids": []
+  "reply_account_ids": [],
+  "sandbox_mode": "read-only"
 }
 ```
 
-`reply_account_ids` 默认是 `[]`，也可以省略。需要 Codex 向指定的 Discord 成员或 Bot 追问时，把这些账号的 ID 加到列表。每次追问发给一个账号，由该账号直接回复这条消息续接任务。配置里的 `user_id` 用于授权频道笔记维护。
+`reply_account_ids` 默认是 `[]`，也可以省略。需要 Codex 向指定的 Discord 成员或 Bot 追问时，把这些账号的 ID 加到列表。每次追问发给一个账号，由该账号直接回复这条消息续接任务。配置里的 `user_id` 用于授权频道笔记维护和可写任务回合。
 
 在 Skill 目录里创建 `private/credentials.json`，在本机编辑器里把 Bot 令牌填进去。
 
@@ -98,6 +99,18 @@ Linux 桌面会打开终端显示实时日志，依次尝试 GNOME Terminal、Ko
 终端按时间显示事件和项目名称，消息正文、命令和错误另起行缩进。本机日志文件保留完整工作区路径和消息 ID 等结构化字段，可用 `logs --raw` 查看。桥接凭据会脱敏。关闭 **Show Terminal** 打开的窗口即结束查看。
 
 直接在终端调用时，`start` 和 `run` 默认使用终端当前目录。可用 `--workspace "项目路径"` 指定目录。
+
+### 选择 Discord 任务权限
+
+在 `config.json` 中设置 `sandbox_mode`，默认为 `read-only`。要编辑项目文件，用 `workspace-write`。要使用 Codex Full Access，用 `full-access`，对应 CLI 的 `danger-full-access`，解除文件系统沙箱限制。[Codex 沙箱说明](https://learn.chatgpt.com/docs/sandboxing#configure-defaults)
+
+```bash
+./bin/codex-discord-bridge start --sandbox full-access
+```
+
+`start` 和 `run` 可用 `--sandbox` 为本次运行选择模式，切换对后续回合生效。下一次直接启动或在托盘里选 **Connect** 时，配置文件提供默认模式。`status` 可查看当前选定模式，运行日志也会显示每轮实际使用的权限。
+
+可写模式用于配置中的 `user_id` 本人发起的任务，同时要求本轮消息来自该账号。其他成员的任务和协作账号回报触发的回合使用只读权限。
 
 ### 收发附件
 

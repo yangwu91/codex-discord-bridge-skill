@@ -52,6 +52,7 @@ func run(args []string) int {
 	case "start", "run":
 		flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 		project := flags.String("workspace", "", "workspace for new Discord tasks (defaults to the current directory)")
+		sandbox := flags.String("sandbox", "", "Codex permissions for authorized Discord turns: read-only, workspace-write, or full-access")
 		var background bool
 		if args[0] == "start" {
 			flags.BoolVar(&background, "background", false, "run without opening a window")
@@ -64,12 +65,12 @@ func run(args []string) int {
 			return emitError(fmt.Errorf("resolve workspace: %w", err))
 		}
 		if args[0] == "run" {
-			if err := bridge.Run(ctx, dir, workspace); err != nil {
+			if err := bridge.Run(ctx, dir, workspace, *sandbox); err != nil {
 				return emitError(err)
 			}
 			return 0
 		}
-		res, err := bridge.Start(ctx, dir, workspace, background)
+		res, err := bridge.Start(ctx, dir, workspace, *sandbox, background)
 		if err != nil {
 			return emitError(err)
 		}

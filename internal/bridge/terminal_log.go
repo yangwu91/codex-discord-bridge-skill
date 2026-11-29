@@ -131,7 +131,7 @@ func formatTerminalLog(line string) string {
 	}
 	for _, item := range []struct{ label, value string }{
 		{"Channel", channel}, {"From", author}, {"Task", fields["task"]},
-		{"Attachments", fields["attachments"]},
+		{"Attachments", fields["attachments"]}, {"Access", fields["sandbox_mode"]},
 	} {
 		if value := oneLine(terminalText(item.value)); value != "" && value != "0" {
 			metadata = append(metadata, item.label+" "+value)

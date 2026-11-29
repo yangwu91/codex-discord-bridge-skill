@@ -9,12 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yangwu91/codex-discord-bridge-skill/internal/codex"
 	"github.com/yangwu91/codex-discord-bridge-skill/internal/discord"
 )
 
 func TestNotesRecoverByChannelAndPreserveProgressOnReadFailure(t *testing.T) {
 	ctx := context.Background()
-	cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11, NoteChannels: []discord.ID{10, 20}}
+	cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11, NoteChannels: []discord.ID{10, 20}, SandboxMode: codex.FullAccess}
 	api := &testDiscord{
 		bot: 13, ready: true, epoch: 1, messages: make(map[discord.ID][]discord.Message), names: map[discord.ID]string{10: "minutes", 20: "hours"},
 	}
@@ -37,13 +38,16 @@ func TestNotesRecoverByChannelAndPreserveProgressOnReadFailure(t *testing.T) {
 	s.incoming(ctx, user(base+7, 10, "刚才只是提到了记住或整理"))
 	s.syncChannel(ctx, 10, api.epoch)
 	s.syncChannel(ctx, 20, api.epoch)
-	if changed := s.setWorkspace(t.TempDir()); changed.Error != "" {
+	if changed := s.setWorkspace(t.TempDir(), ""); changed.Error != "" {
 		t.Fatal(changed.Error)
 	}
 	runTestNote(t, s)
 	runTestNote(t, s)
 	if !slices.Equal(coder.workspaces, []string{originalWorkspace, originalWorkspace}) {
 		t.Fatalf("queued note requests switched workspaces: %v", coder.workspaces)
+	}
+	if !slices.Equal(coder.sandboxes, []codex.SandboxMode{codex.ReadOnly, codex.ReadOnly}) {
+		t.Fatalf("unexpected sandbox for channel note requests: %v", coder.sandboxes)
 	}
 	noTestWork(t, s)
 	if len(s.state.Notes) != 2 || len(api.sent) != 2 || len(s.state.Tasks) != 0 {
