@@ -158,10 +158,11 @@ func TestConfiguredBotMentionDispatchesForMembersAndBots(t *testing.T) {
 	s.incoming(ctx, discord.Message{ID: 300, GuildID: 1, ChannelID: 30, AuthorID: 14, Bot: true,
 		Content: "<@!42>", Mentions: []discord.ID{42}})
 	s.syncChannel(ctx, 30, api.epoch)
-	runTestWork(t, s)
+	runTestIntakes(t, s)
 	bare := s.state.Tasks[300]
+	notice := api.notices[len(api.notices)-1]
 	if bare.Root != 10 || bare.Waiting == 0 || bare.WaitAuthor != 14 || bare.Session != "" ||
-		len(coder.sessions) != 3 || !strings.HasPrefix(api.sent[3].Content, "<@14> 收到") {
+		len(coder.sessions) != 3 || notice.ReplyTo != 300 || !strings.HasPrefix(notice.Content, "收到") {
 		t.Fatalf("bare mention did not get a scoped clarification: %+v", bare)
 	}
 	s.incoming(ctx, discord.Message{ID: bare.Waiting + 1, GuildID: 1, ChannelID: 30, AuthorID: 14, Bot: true,
@@ -275,6 +276,8 @@ type testDiscord struct {
 	epoch      uint64
 	messages   map[discord.ID][]discord.Message
 	sent       []discord.Message
+	notices    []discord.Message
+	lastSent   discord.ID
 	uploaded   []string
 	fileData   map[discord.ID]string
 	page       func(discord.ID) error
@@ -328,8 +331,9 @@ func (d *testDiscord) Send(_ context.Context, ch discord.Channel, reply, notify 
 	if notify != 0 {
 		body = "<@" + notify.String() + "> " + strings.TrimSpace(body)
 	}
+	d.lastSent = max(reply+1, d.lastSent+1, 200)
 	m := discord.Message{
-		ID: max(reply+1, 200+discord.ID(len(d.sent))), GuildID: ch.GuildID, ChannelID: ch.ID,
+		ID: d.lastSent, GuildID: ch.GuildID, ChannelID: ch.ID,
 		AuthorID: d.bot, Bot: true, ReplyTo: reply, Content: body, Nonce: nonce,
 		Attachments: len(files),
 	}
@@ -341,7 +345,11 @@ func (d *testDiscord) Send(_ context.Context, ch discord.Channel, reply, notify 
 		d.uploaded = append(d.uploaded, string(data))
 		m.Files = append(m.Files, discord.Attachment{ID: 500 + discord.ID(i), Filename: file.Filename, Size: file.Size})
 	}
-	d.sent = append(d.sent, m)
+	if strings.HasPrefix(nonce, "notice-") {
+		d.notices = append(d.notices, m)
+	} else {
+		d.sent = append(d.sent, m)
+	}
 	d.messages[ch.ID] = append([]discord.Message{m}, d.messages[ch.ID]...)
 	return m, nil
 }
@@ -382,6 +390,9 @@ func newTestService(t *testing.T, home string, cfg Config, api discordAPI, runne
 	}
 	return &service{
 		home: home, cfg: cfg, api: api, runner: runner, state: state, workspace: home, sandbox: sandbox,
+		classifier: classifierFunc(func(context.Context, string, string) (string, error) {
+			return `{"kind":"task","title":"测试任务"}`, nil
+		}),
 		log: bridgeLogger(io.Discard, credentials{}), last: time.Now(), changed: make(chan struct{}),
 		history: make(map[discord.ID]historyStatus), syncRequested: make(chan struct{}, 1),
 	}
@@ -389,6 +400,7 @@ func newTestService(t *testing.T, home string, cfg Config, api discordAPI, runne
 
 func runTestWork(t *testing.T, s *service) {
 	t.Helper()
+	runTestIntakes(t, s)
 	s.mu.Lock()
 	s.prepareWorkLocked()
 	task, ok := s.nextTaskLocked()
@@ -401,6 +413,7 @@ func runTestWork(t *testing.T, s *service) {
 
 func noTestWork(t *testing.T, s *service) {
 	t.Helper()
+	runTestIntakes(t, s)
 	s.mu.Lock()
 	s.prepareWorkLocked()
 	task, ok := s.nextTaskLocked()

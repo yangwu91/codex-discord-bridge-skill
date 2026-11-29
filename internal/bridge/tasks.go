@@ -44,6 +44,7 @@ type task struct {
 	Complete             bool            `json:"complete,omitempty"`
 	Error                string          `json:"error,omitempty"`
 	Exchanges            []exchange      `json:"exchanges,omitempty"`
+	Intake               *taskIntake     `json:"intake,omitempty"`
 }
 
 type decision struct {
@@ -97,6 +98,10 @@ func (s *service) taskStatusesLocked() []taskStatus {
 			phase = "needs_attention"
 		case t.Out != nil:
 			phase = "sending_reply"
+		case s.active != nil && s.active.Task == t.Origin.ID:
+			phase = "running"
+		case needsIntake(t):
+			phase = "receiving"
 		case t.Waiting != 0 && t.WaitAuthor != t.Origin.AuthorID:
 			phase = "waiting_for_reply_account"
 		case t.Waiting != 0:
@@ -155,12 +160,18 @@ func (s *service) routeTasksLocked() error {
 			changed = true
 			continue
 		}
+		tagged := taskMentioned(m, next.Bot)
+		if tagged && m.Attachments == 0 && plainAcknowledgement(taskMessageText(m, next.Bot)) {
+			delete(next.Inbox, id)
+			changed = true
+			continue
+		}
 		matched, pending := s.routeReply(&next, m)
 		if pending {
 			continue
 		}
-		if !matched && mentioned(m, next.Bot) {
-			next.Tasks[m.ID] = task{Origin: m, Root: root, Workspace: workspace, Input: m}
+		if !matched && tagged {
+			next.Tasks[m.ID] = task{Origin: m, Root: root, Workspace: workspace, Input: m, Intake: &taskIntake{}}
 		}
 		delete(next.Inbox, id)
 		changed = true
@@ -194,6 +205,10 @@ func (s *service) routeReply(state *runtimeState, m discord.Message) (matched, p
 		if t.Out != nil && t.Out.Attempted && m.ID > t.Input.ID && s.taskAllowed(t) {
 			recipient, err := s.notifyTarget(t.Origin.AuthorID, t.Out.Decision)
 			pending = pending || (err == nil && m.AuthorID == recipient)
+		}
+		if t.Intake != nil && t.Intake.Kind == intentClarify && t.Intake.Receipt.Attempted &&
+			t.Intake.Receipt.Sent == 0 && m.AuthorID == t.Origin.AuthorID && m.ReplyTo > t.Origin.ID {
+			pending = true
 		}
 	}
 	return false, pending
@@ -250,6 +265,9 @@ func (s *service) prepareWorkLocked() bool {
 }
 
 func (s *service) nextTaskLocked() (task, bool) {
+	if s.active != nil {
+		return task{}, false
+	}
 	for _, id := range slices.Sorted(maps.Keys(s.state.Tasks)) {
 		t := s.state.Tasks[id]
 		if t.Complete || t.Error != "" {
@@ -259,12 +277,12 @@ func (s *service) nextTaskLocked() (task, bool) {
 			_ = s.updateTaskLocked(id, func(t *task) { t.Error = "task's people or channel no longer match config.json" })
 			continue
 		}
-		if t.Waiting != 0 || !s.historyReadyLocked(t.Origin.ChannelID) {
+		if t.Waiting != 0 || needsIntake(t) || !s.historyReadyLocked(t.Origin.ChannelID) {
 			continue
 		}
-		if t.Out == nil {
-			s.turnActive = true
-		}
+		work := s.taskWork(t)
+		work.Deadline = time.Now().Add(turnLimit)
+		s.active, s.turnActive = work, t.Out == nil
 		return t, true
 	}
 	return task{}, false
@@ -279,12 +297,8 @@ func (s *service) updateTaskLocked(id discord.ID, update func(*task)) error {
 }
 
 func (s *service) runTask(parent context.Context, t task) {
-	defer func() {
-		s.mu.Lock()
-		s.turnActive = false
-		s.mu.Unlock()
-	}()
-	ctx, cancel := context.WithTimeout(parent, turnLimit)
+	defer s.finishWork()
+	ctx, cancel := s.workContext(parent)
 	defer cancel()
 
 	sandbox := s.taskSandbox(t)
@@ -317,6 +331,14 @@ func (s *service) performTask(ctx context.Context, t task, sandbox codex.Sandbox
 		return err
 	}
 	if t.Out == nil {
+		if taskMessageText(t.Input, s.api.Self()) != "" || t.Input.Attachments > 0 {
+			if err := validateWorkspace(t.Workspace); err != nil {
+				return err
+			}
+			if err := s.announceTaskStart(ctx, ch, t); err != nil {
+				return err
+			}
+		}
 		out, err := s.draftTaskDelivery(ctx, t, sandbox)
 		if err != nil {
 			return err
@@ -335,15 +357,12 @@ func (s *service) performTask(ctx context.Context, t task, sandbox codex.Sandbox
 }
 
 func (s *service) draftTaskDelivery(ctx context.Context, t task, sandbox codex.SandboxMode) (delivery, error) {
-	if removeMention(t.Input.Content, s.api.Self()) == "" && t.Input.Attachments == 0 {
+	if taskMessageText(t.Input, s.api.Self()) == "" && t.Input.Attachments == 0 {
 		return delivery{Decision: decision{
 			Action:      "ask_user",
 			Body:        "收到，请直接回复这条消息，告诉我要处理什么。",
 			Constraints: []string{},
 		}}, nil
-	}
-	if err := validateWorkspace(t.Workspace); err != nil {
-		return delivery{}, err
 	}
 	notes := s.taskNotes(ctx, t)
 	prompt := taskPrompt(t, notes, s.cfg.ReplyAccountIDs, sandbox)

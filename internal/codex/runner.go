@@ -32,6 +32,22 @@ type Activity struct {
 var sessionIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 func (r Runner) Turn(ctx context.Context, workspace, session, prompt, schema string, sandbox SandboxMode, record func(string) error) (string, error) {
+	return r.turn(ctx, workspace, session, prompt, schema, sandbox, record, nil)
+}
+
+// Classify runs a short stateless request with no project context or shell tool.
+func (r Runner) Classify(ctx context.Context, prompt, schema string) (string, error) {
+	dir, err := os.MkdirTemp("", "codex-discord-mention-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(dir)
+	r.OnActivity = nil
+	options := []string{"--ephemeral", "--disable", "shell_tool", "-c", `web_search="disabled"`}
+	return r.turn(ctx, dir, "", prompt, schema, ReadOnly, func(string) error { return nil }, options)
+}
+
+func (r Runner) turn(ctx context.Context, workspace, session, prompt, schema string, sandbox SandboxMode, record func(string) error, options []string) (string, error) {
 	mode, err := ParseSandboxMode(string(sandbox))
 	if err != nil {
 		return "", err
@@ -44,6 +60,7 @@ func (r Runner) Turn(ctx context.Context, workspace, session, prompt, schema str
 		"exec", "--json", "--skip-git-repo-check", "--ignore-user-config",
 		"-c", `approval_policy="never"`, "--sandbox", mode.cliValue(),
 	}
+	args = append(args, options...)
 	if session != "" {
 		if !sessionIDPattern.MatchString(session) {
 			return "", errors.New("saved Codex session ID is invalid")

@@ -73,6 +73,7 @@ type Status struct {
 	LastActive    *time.Time         `json:"last_activity,omitempty"`
 	Proxy         bool               `json:"socks5_enabled"`
 	CodexActive   bool               `json:"codex_turn_active"`
+	ActiveWork    *activeWork        `json:"active_work,omitempty"`
 	Stopping      bool               `json:"stopping,omitempty"`
 	StateError    string             `json:"state_error,omitempty"`
 	Tasks         []taskStatus       `json:"pending_tasks,omitempty"`

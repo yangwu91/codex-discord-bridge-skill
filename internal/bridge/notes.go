@@ -337,10 +337,24 @@ func (s *service) noteJobStatus(id string) Response {
 }
 
 func (s *service) nextNoteLocked() (noteJob, bool) {
-	var next noteJob
-	if s.stopping || !s.api.Connection().Ready || !s.bindBotLocked(s.api.Self()) {
+	if s.active != nil || s.stopping || !s.api.Connection().Ready || !s.bindBotLocked(s.api.Self()) {
+		return noteJob{}, false
+	}
+	next := s.pendingNoteLocked()
+	if next.ID == "" {
 		return next, false
 	}
+	if next.Workspace == "" {
+		next.Workspace = s.workspace
+	}
+	work := noteWork(next)
+	work.Deadline = time.Now().Add(turnLimit)
+	s.active, s.turnActive = work, true
+	return next, true
+}
+
+func (s *service) pendingNoteLocked() noteJob {
+	var next noteJob
 	for _, job := range s.state.Notes {
 		if job.Done || job.Error != "" || !s.cfg.noteChannel(job.Channel) ||
 			(job.Requester != 0 && job.Requester != s.cfg.UserID) {
@@ -350,13 +364,7 @@ func (s *service) nextNoteLocked() (noteJob, bool) {
 			next = job
 		}
 	}
-	if next.ID != "" {
-		if next.Workspace == "" {
-			next.Workspace = s.workspace
-		}
-		s.turnActive = true
-	}
-	return next, next.ID != ""
+	return next
 }
 
 func (s *service) updateNoteJob(id string, update func(*noteJob)) error {
@@ -370,14 +378,12 @@ func (s *service) updateNoteJob(id string, update func(*noteJob)) error {
 }
 
 func (s *service) runNote(parent context.Context, job noteJob) {
-	ctx, cancel := context.WithTimeout(parent, turnLimit)
+	defer s.finishWork()
+	ctx, cancel := s.workContext(parent)
 	defer cancel()
 	s.log.Info("Processing channel notes", "job", job.ID, "action", job.Mode,
 		"channel", job.Channel, "workspace", job.Workspace)
 	err := s.performNote(ctx, job)
-	s.mu.Lock()
-	s.turnActive = false
-	s.mu.Unlock()
 	if err != nil && parent.Err() == nil {
 		_ = s.updateNoteJob(job.ID, func(job *noteJob) { job.Error = err.Error() })
 		s.log.Warn("Channel notes need attention", "job", job.ID, "channel", job.Channel,

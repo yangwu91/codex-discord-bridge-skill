@@ -47,7 +47,10 @@ type service struct {
 	state         runtimeState
 	stateError    string
 	runner        turnRunner
+	classifier    mentionClassifier
 	turnActive    bool
+	active        *activeWork
+	admitting     bool
 	transfers     int
 	stopping      bool
 	startedAt     time.Time
@@ -115,6 +118,7 @@ func Run(parent context.Context, home, workspace, sandboxOverride string) (runEr
 	s := &service{
 		cfg: cfg, home: home, api: api, cancel: stop, workspace: workspace, sandbox: sandbox, last: time.Now(),
 		changed: make(chan struct{}), state: state, log: logger,
+		classifier: codex.Runner{Executable: cfg.CodexCLI},
 		runner: codex.Runner{Executable: cfg.CodexCLI, OnActivity: func(activity codex.Activity) {
 			attrs := []any{"workspace", activity.Workspace, "session", activity.Session,
 				"phase", activity.Phase, "item", activity.Kind, "status", activity.Status, "detail", activity.Detail}
@@ -141,6 +145,7 @@ func (s *service) run(ctx context.Context, events <-chan discord.Event) error {
 	go func() { opened <- s.api.Open(ctx) }()
 	workerDone := make(chan struct{})
 	syncDone := make(chan struct{})
+	intakeDone := make(chan struct{})
 	go func() {
 		defer close(workerDone)
 		s.worker(ctx)
@@ -148,6 +153,10 @@ func (s *service) run(ctx context.Context, events <-chan discord.Event) error {
 	go func() {
 		defer close(syncDone)
 		s.syncLoop(ctx)
+	}()
+	go func() {
+		defer close(intakeDone)
+		s.intakeLoop(ctx)
 	}()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -163,6 +172,10 @@ func (s *service) run(ctx context.Context, events <-chan discord.Event) error {
 		}
 		select {
 		case <-syncDone:
+		case <-shutdown.Done():
+		}
+		select {
+		case <-intakeDone:
 		case <-shutdown.Done():
 		}
 		_ = server.Shutdown(shutdown)
@@ -214,7 +227,7 @@ func (s *service) incoming(ctx context.Context, m discord.Message) {
 		s.mu.Lock()
 		parent = s.state.Threads[m.ChannelID]
 		s.mu.Unlock()
-		if parent == 0 && m.ID > s.firstID() && mentioned(m, me) {
+		if parent == 0 && m.ID > s.firstID() && taskMentioned(m, me) {
 			if m.AuthorID == s.cfg.UserID && !m.Bot {
 				if mode, _ := noteIntent(m, me); mode != "" {
 					return
@@ -252,7 +265,8 @@ func (s *service) incoming(ctx context.Context, m discord.Message) {
 func (s *service) idleExpired(now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cfg.IdleMinutes == 0 || s.turnActive || s.transfers > 0 || now.Sub(s.last) < time.Duration(s.cfg.IdleMinutes)*time.Minute {
+	if s.cfg.IdleMinutes == 0 || s.turnActive || s.active != nil || s.admitting || s.transfers > 0 ||
+		now.Sub(s.last) < time.Duration(s.cfg.IdleMinutes)*time.Minute {
 		return false
 	}
 	s.stopping = true
@@ -274,7 +288,7 @@ func (s *service) statusLocked() Status {
 		Connection: s.api.Connection(), IdleMinutes: s.cfg.IdleMinutes, LastActive: &last, Proxy: s.cfg.SOCKS5 != "",
 		CodexActive: s.turnActive, Stopping: s.stopping, Tasks: s.taskStatusesLocked(), StateError: s.stateError,
 		HistorySynced: synced, History: history,
-		Notes: s.noteStatusesLocked(),
+		Notes: s.noteStatusesLocked(), ActiveWork: s.active,
 	}
 }
 

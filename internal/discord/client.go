@@ -32,22 +32,23 @@ import (
 type ID = snowflake.ID
 
 type Message struct {
-	ID          ID           `json:"id"`
-	GuildID     ID           `json:"guild_id"`
-	ChannelID   ID           `json:"channel_id"`
-	AuthorID    ID           `json:"author_id"`
-	AuthorName  string       `json:"author_name,omitempty"`
-	Bot         bool         `json:"bot,omitempty"`
-	Webhook     bool         `json:"webhook,omitempty"`
-	Content     string       `json:"content"`
-	Mentions    []ID         `json:"mentions,omitempty"`
-	ReplyTo     ID           `json:"reply_to,omitempty"`
-	Time        time.Time    `json:"time"`
-	Edited      *time.Time   `json:"edited,omitempty"`
-	Pinned      bool         `json:"pinned,omitempty"`
-	Nonce       string       `json:"-"`
-	Attachments int          `json:"attachment_count,omitempty"`
-	Files       []Attachment `json:"attachments,omitempty"`
+	ID              ID           `json:"id"`
+	GuildID         ID           `json:"guild_id"`
+	ChannelID       ID           `json:"channel_id"`
+	AuthorID        ID           `json:"author_id"`
+	AuthorName      string       `json:"author_name,omitempty"`
+	Bot             bool         `json:"bot,omitempty"`
+	Webhook         bool         `json:"webhook,omitempty"`
+	Content         string       `json:"content"`
+	Mentions        []ID         `json:"mentions,omitempty"`
+	MentionEveryone bool         `json:"mention_everyone,omitempty"`
+	ReplyTo         ID           `json:"reply_to,omitempty"`
+	Time            time.Time    `json:"time"`
+	Edited          *time.Time   `json:"edited,omitempty"`
+	Pinned          bool         `json:"pinned,omitempty"`
+	Nonce           string       `json:"-"`
+	Attachments     int          `json:"attachment_count,omitempty"`
+	Files           []Attachment `json:"attachments,omitempty"`
 }
 
 func (m Message) Link() string {
@@ -303,7 +304,7 @@ func convert(m api.Message, guild ID) Message {
 		AuthorName: m.Author.EffectiveName(),
 		Bot:        m.Author.Bot, Webhook: m.WebhookID != nil, Content: m.Content,
 		Time: m.CreatedAt, Edited: m.EditedTimestamp, Pinned: m.Pinned, Nonce: string(m.Nonce),
-		Attachments: len(m.Attachments),
+		Attachments: len(m.Attachments), MentionEveryone: m.MentionEveryone,
 	}
 	for _, user := range m.Mentions {
 		msg.Mentions = append(msg.Mentions, user.ID)
