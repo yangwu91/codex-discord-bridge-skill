@@ -112,7 +112,7 @@ func TestMentionReceiptsDescribeTheActualBlockerAndIgnorePureAcknowledgements(t 
 		!strings.Contains(queued.Content, fmt.Sprintf("<t:%d:T>", deadline)) {
 		t.Fatalf("queue reply lacks the real blocker or deadline: %+v", queued)
 	}
-	if info.ReplyTo != 111 || info.Content != "收到" || !s.state.Tasks[111].Complete || !s.state.Tasks[113].Complete {
+	if info.ReplyTo != 111 || info.Content != "收到" || !s.state.Tasks[111].Complete {
 		t.Fatalf("information or acknowledgement was treated as a work request: %+v", api.notices)
 	}
 	if attachment.ReplyTo != 115 || attachment.Content != "收到" || !s.state.Tasks[115].Complete {
@@ -124,6 +124,9 @@ func TestMentionReceiptsDescribeTheActualBlockerAndIgnorePureAcknowledgements(t 
 	}
 	if _, exists := s.state.Tasks[112]; exists {
 		t.Fatal("pure acknowledgement started a task")
+	}
+	if _, exists := s.state.Tasks[113]; exists {
+		t.Fatal("a semantic acknowledgement started a task")
 	}
 	if _, exists := s.state.Tasks[114]; exists {
 		t.Fatal("literal text was accepted as an actual everyone mention")
@@ -137,6 +140,55 @@ func TestMentionReceiptsDescribeTheActualBlockerAndIgnorePureAcknowledgements(t 
 	}
 }
 
+func TestAnEchoDoesNotConsumeAWaitingTaskReply(t *testing.T) {
+	ctx := t.Context()
+	cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11}
+	api := &testDiscord{bot: 13, ready: true, epoch: 1, messages: make(map[discord.ID][]discord.Message)}
+	coder := &scriptedCodex{steps: []string{
+		`{"action":"ask_user","message":"目前交付是周五，有更新请回复","constraints":[]}`,
+		`{"action":"finish","message":"已按新的交付日期核对","constraints":[]}`,
+	}}
+	s := openTestService(t, t.TempDir(), cfg, api, coder)
+	s.incoming(ctx, discord.Message{ID: 100, GuildID: 1, ChannelID: 10, AuthorID: 11,
+		Content: "<@13> 核对交付安排", Mentions: []discord.ID{13}})
+	runTestWork(t, s)
+	waiting := s.state.Tasks[100].Waiting
+	if waiting == 0 {
+		t.Fatal("task never requested a reply")
+	}
+	s.classifier = classifierFunc(func(_ context.Context, prompt, _ string) (string, error) {
+		var data struct {
+			Text      string          `json:"text"`
+			RepliedTo discord.ID      `json:"replied_to"`
+			Prior     []mentionSource `json:"prior_messages"`
+		}
+		if err := json.Unmarshal([]byte(prompt[strings.LastIndexByte(prompt, '\n')+1:]), &data); err != nil {
+			return "", err
+		}
+		for _, prior := range data.Prior {
+			if prior.ID == waiting && prior.ID == data.RepliedTo && strings.Contains(prior.Text, "目前交付是周五") {
+				if strings.Contains(data.Text, "周五") {
+					return `{"kind":"ack","title":""}`, nil
+				}
+				return `{"kind":"info","title":""}`, nil
+			}
+		}
+		return "", fmt.Errorf("the task's question was missing from classification context")
+	})
+
+	s.incoming(ctx, discord.Message{ID: waiting + 10, GuildID: 1, ChannelID: 10, AuthorID: 11,
+		ReplyTo: waiting, Content: "收到，交付改到周五"})
+	noTestWork(t, s)
+	if s.state.Tasks[100].Waiting != waiting || len(coder.sessions) != 1 || len(api.notices) != 1 {
+		t.Fatal("a repeated piece of information consumed the task's reply")
+	}
+	s.incoming(ctx, discord.Message{ID: waiting + 11, GuildID: 1, ChannelID: 10, AuthorID: 11,
+		ReplyTo: waiting, Content: "收到，交付改到周六"})
+	runTestWork(t, s)
+	if !s.state.Tasks[100].Complete || len(coder.sessions) != 2 || coder.sessions[1] != testSession {
+		t.Fatal("the updated deadline did not resume the original task")
+	}
+}
 func TestReceiptComparesRepeatedInformationWithTheRepliedMessage(t *testing.T) {
 	for _, example := range []struct {
 		name, original string
