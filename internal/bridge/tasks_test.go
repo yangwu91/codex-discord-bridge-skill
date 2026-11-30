@@ -78,6 +78,46 @@ func TestDiscordTaskResumesAndRequestsMissingEvidence(t *testing.T) {
 	if !slices.Equal(coder.sessions, []string{"", testSession, testSession}) || len(api.sent) != 3 {
 		t.Fatalf("unexpected sessions or duplicate replies: %v, %d", coder.sessions, len(api.sent))
 	}
+	if final := api.sent[2]; final.ReplyTo != input.ID || final.Content != "成本计入后仍为正" {
+		t.Fatalf("the final result did not reply to the original assignment: %+v", final)
+	}
+}
+
+func TestRecoveredResultKeepsItsReplyTarget(t *testing.T) {
+	for _, example := range []struct {
+		name   string
+		saved  discord.ID
+		target discord.ID
+	}{
+		{"original assignment", 100, 100},
+		{"legacy latest input", 0, 150},
+	} {
+		t.Run(example.name, func(t *testing.T) {
+			cfg := Config{GuildID: 1, ChannelID: 10, UserID: 11}
+			api := &testDiscord{bot: 13, ready: true, epoch: 1, messages: map[discord.ID][]discord.Message{
+				10: {{ID: 200, GuildID: 1, ChannelID: 10, AuthorID: 13, Bot: true, ReplyTo: example.target, Content: "已核对，差异为 2 项"}},
+			}}
+			home := t.TempDir()
+			s := openTestService(t, home, cfg, api, &scriptedCodex{})
+			state := s.state.clone()
+			state.Tasks[100] = task{
+				Origin:    discord.Message{ID: 100, GuildID: 1, ChannelID: 10, AuthorID: 11},
+				Input:     discord.Message{ID: 150, GuildID: 1, ChannelID: 10, AuthorID: 11},
+				Root:      10,
+				Workspace: home,
+				Out:       &delivery{Decision: decision{Action: "finish", Body: "已核对，差异为 2 项"}, ReplyTo: example.saved, Attempted: true},
+			}
+			if err := s.commitLocked(state); err != nil {
+				t.Fatal(err)
+			}
+			s = openTestService(t, home, cfg, api, &scriptedCodex{})
+			runTestWork(t, s)
+			finished := s.state.Tasks[100]
+			if len(api.sent) != 0 || !finished.Complete || len(finished.Exchanges) != 1 || finished.Exchanges[0].Output.ReplyTo != example.target {
+				t.Fatalf("recovery lost or duplicated the original reply: %+v", finished)
+			}
+		})
+	}
 }
 
 func TestDiscordTaskWithoutReplyAccountResumesOnlyFromAuthorizedUser(t *testing.T) {

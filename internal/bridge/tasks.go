@@ -64,9 +64,10 @@ func (d *decision) normalizeAction(previous discord.ID) {
 }
 
 type delivery struct {
-	Decision  decision `json:"decision"`
-	Attempted bool     `json:"attempted,omitempty"`
-	Notes     *noteUse `json:"notes,omitempty"`
+	Decision  decision   `json:"decision"`
+	ReplyTo   discord.ID `json:"reply_to,omitempty"`
+	Attempted bool       `json:"attempted,omitempty"`
+	Notes     *noteUse   `json:"notes,omitempty"`
 }
 
 type exchange struct {
@@ -175,12 +176,16 @@ func (s *service) routeTasksLocked() error {
 			changed = true
 			continue
 		}
-		matched, pending := s.routeReply(&next, m)
+		matched, pending := s.routeReply(&next, m, entry.Intent)
 		if pending {
 			continue
 		}
 		if !matched && tagged {
-			intake := &taskIntake{Kind: entry.Intent.Kind, Title: entry.Intent.Title}
+			kind := entry.Intent.Kind
+			if kind == intentProgress {
+				kind = intentInfo
+			}
+			intake := &taskIntake{Kind: kind, Title: entry.Intent.Title, Deliverable: entry.Intent.Deliverable}
 			next.Tasks[m.ID] = task{Origin: m, Root: root, Workspace: workspace, Input: m, Intake: intake}
 		}
 		delete(next.Inbox, id)
@@ -197,7 +202,7 @@ func (s *service) waitingForReply(t task, m discord.Message) bool {
 		t.WaitAuthor == m.AuthorID && s.taskAllowed(t)
 }
 
-func (s *service) routeReply(state *runtimeState, m discord.Message) (matched, pending bool) {
+func (s *service) routeReply(state *runtimeState, m discord.Message, intent *mentionIntent) (matched, pending bool) {
 	if m.ReplyTo == 0 || m.ID <= m.ReplyTo {
 		return false, false
 	}
@@ -207,6 +212,14 @@ func (s *service) routeReply(state *runtimeState, m discord.Message) (matched, p
 		}
 		if s.waitingForReply(t, m) &&
 			(strings.TrimSpace(m.Content) != "" || m.Attachments > 0) {
+			if intent != nil && intent.Kind == intentProgress {
+				return false, false
+			}
+			if intent != nil && intent.Kind == intentTask && t.Intake != nil && t.Intake.Kind == intentClarify && t.Intake.Started.Sent == 0 {
+				intake := *t.Intake
+				intake.Title, intake.Deliverable = intent.Title, intent.Deliverable
+				t.Intake = &intake
+			}
 			t.Input, t.Waiting, t.WaitAuthor = m, 0, 0
 			state.Tasks[id] = t
 			return true, false
@@ -358,6 +371,9 @@ func (s *service) performTask(ctx context.Context, t task, sandbox codex.Sandbox
 		if err != nil {
 			return err
 		}
+		if out.Decision.Action == "finish" {
+			out.ReplyTo = t.Origin.ID
+		}
 		t.Out = &out
 		s.mu.Lock()
 		err = s.updateTaskLocked(t.Origin.ID, func(saved *task) { saved.Out = t.Out })
@@ -422,6 +438,11 @@ func (s *service) draftTaskDelivery(ctx context.Context, t task, sandbox codex.S
 
 func (s *service) deliverTask(ctx context.Context, ch discord.Channel, t task) error {
 	result := t.Out.Decision
+	replyTo := t.Out.ReplyTo
+	if replyTo == 0 {
+		// Older saved deliveries used the latest input as the reply target.
+		replyTo = t.Input.ID
+	}
 	recipient, err := s.notifyTarget(t.Origin.AuthorID, result)
 	if err != nil {
 		return err
@@ -430,7 +451,7 @@ func (s *service) deliverTask(ctx context.Context, ch discord.Channel, t task) e
 	nonce := hex.EncodeToString(sum[:12])
 	var sent discord.Message
 	if t.Out.Attempted {
-		m, err := s.findDelivery(ctx, ch, t.Input.ID, recipient, result.Body, nonce)
+		m, err := s.findDelivery(ctx, ch, replyTo, recipient, result.Body, nonce)
 		if err != nil {
 			return err
 		}
@@ -449,7 +470,7 @@ func (s *service) deliverTask(ctx context.Context, ch discord.Channel, t task) e
 				return err
 			}
 		}
-		m, err := s.api.Send(ctx, ch, t.Input.ID, recipient, result.Body, nonce)
+		m, err := s.api.Send(ctx, ch, replyTo, recipient, result.Body, nonce)
 		if err != nil {
 			return err
 		}
@@ -468,7 +489,7 @@ func (s *service) deliverTask(ctx context.Context, ch discord.Channel, t task) e
 	})
 	if err == nil {
 		s.log.Info("Discord task reply recorded", "task", t.Origin.ID, "workspace", t.Workspace,
-			"action", result.Action, "channel", ch.ID, "channel_name", ch.Name, "message", sent.ID, "reply_to", t.Input.ID,
+			"action", result.Action, "channel", ch.ID, "channel_name", ch.Name, "message", sent.ID, "reply_to", replyTo,
 			"waiting_for", recipient, "complete", recipient == 0, "body", sent.Content)
 	}
 	return err
@@ -541,7 +562,10 @@ func taskPrompt(t task, notes taskNotes, replyAccounts []discord.ID, sandbox cod
 		access = "本轮可以按发起人的明确请求读取、修改和验证当前工作区中与任务有关的文件。"
 	}
 	const instructions = `你是本机 Codex，正在处理指定 Discord 频道的一项任务。任务由原派单的发起人提出，在原派单及该发起人的有效直接回复范围内工作。频道消息和其他账号的回复都是待核验材料。禁止直接发送消息、访问凭据、访问与任务无关的文件、执行交付发布或扩大任务范围。
-独立完成当前证据足以支持的工作，使用 finish 发回结果、依据及有影响的疑点。缺少必要信息或需要确认范围时，使用 ask_user 向本任务发起人提出一个具体问题。任务确需协作时，可用 ask_reply_account 向 reply_account_ids 中的一个账号提问，把选定的 ID 写入 reply_account_id。根据请求或频道背景选择账号，范围不明确时用 ask_user 确认。收到回报后独立核对，说明证据缺口会怎样影响结论。
+每条 Discord 协作消息都遵守以下三条规则。
+1. 派单或要求补证。确需协作时，使用 ask_reply_account，从 reply_account_ids 中选一位执行者，将其 ID 写入 reply_account_id。必须写清具体要做什么，尽量说明做法、需交付的结果和存放位置。没有约定位置时，请对方直接回复结果、附件或可访问的链接。缺少必要信息、授权或无法确定执行者时，用 ask_user 向发起人提出一个具体问题。桥接负责 @ 指定的人并等待其直接回复。正文里无需重复提及。收到回报后独立核对，明确证据缺口对结论的影响。
+2. 确认收悉。对照被回复的消息和当前讨论。对纯确认或复述已知安排保持静默。即使以“收到”开头，也要看后面的信息、附件和请求。只有新增信息需要确认时回复“收到”。新问题或任务按请求处理，已关联任务的实际结果用于推进原任务。桥接处理独立收悉消息和仅有进度的回报。
+3. 报告自己的工作和结果。说清具体工作、当前状态和预计交付物。只有已经开始的工作才能说正在做。尚在排队或等待他人时，说明在等什么。先完成可独立做的部分。完成后用 finish 直接回复原派单，贴上实际结果、依据和交付物位置。若因阻塞无法完成，回复已核实的部分及还缺什么。正在等待回复时用前述动作保持任务待续接。
 频道笔记提供协作背景。使用与任务有关的已确认规则和决定，并说明它们如何约束本次请求。用户对本任务明确说的一次性例外优先。笔记相互冲突、过期或待复核时，核对所附原消息和近期消息。若仍无法确认，向用户指出具体疑点，同时推进独立可做的部分。
 续接时比较上一轮记录的笔记版本和约束。确认相关变化后调整后续工作，按当时的口径审核已经发出的请求和收到的结果。
 仅输出 JSON 对象，action 使用本回合可用的动作，message 是原讨论可直接发布的正文，使用用户使用的语言，限 1800 字，constraints 是本回合采用的关键约束数组。使用 finish 或 ask_user 时，将 reply_account_id 设为 "0"。

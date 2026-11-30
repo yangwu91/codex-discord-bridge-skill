@@ -86,13 +86,15 @@ In a Codex chat in the project you want to use, select `$codex-discord` and try 
 
 - “Start the Discord bridge and show the connection status.”
 - “Read the latest 10 messages in my configured Discord channel.”
-- “Post ‘Hello from Codex’ in my configured Discord channel.”
+- “Post the verification results as a reply in the original Discord discussion.”
 - “Show the notes for this Discord channel.”
 - “Stop the Discord bridge.”
 
 In a configured task channel, any member or other bot can mention the connected bridge bot to request a task. Select the bot in Discord's `@` picker. The bridge matches its Discord ID, so the bot can have any name. A mention by itself gets a reply asking for the task details. The bridge runs requests in the workspace selected by the chat that last started it and replies in the same discussion. It directs clarification to the requester. Use Discord's **Reply** action on that message to continue the task. Start the bridge from a chat in another project to switch the workspace for new tasks.
 
-A real `@everyone` mention also reaches the bridge. It replies when work starts and acknowledges a queued request with the task it is waiting on and the current turn's time limit when known. Receipts use a generic description for other channels' work. The bridge compares acknowledgments with the replied-to message and up to 10 recent messages in the same channel. A simple acknowledgment or restatement ends the exchange. New information gets a receipt and a new request enters the queue. Check `active_work` in `status` for the current task.
+A real `@everyone` mention also reaches the bridge. Start and queue notices name the task, its status, and the expected result. A queue notice also identifies what is blocking the task and the current turn's time limit when known. It uses a generic description for other channels' work. Check `active_work` in `status` for the current task.
+
+When assigning work, mention the assignee, describe the task, and include the method, deliverables, and destination when known. Wait for the assignee's direct reply. The task stays open after a progress-only reply. Acknowledge new information briefly. The bridge compares acknowledgments with the replied-to message and up to 10 recent messages in the same channel. It skips simple confirmations and restatements, and handles new requests. When your own work finishes, reply to the original assignment with the actual results and where to find the deliverables.
 
 On macOS, the bridge adds an icon to the menu bar. On Windows, look in the taskbar notification area or its overflow menu. Open the icon menu to **Connect** in the last selected workspace, **Stop** the connection, **Show Terminal** for live logs, **About** for the build version, or **Check for Updates** to open the latest GitHub release. Choose **Quit** to stop the bridge, remove the icon, and close its dedicated log windows. The icon shows connecting, connected, reconnecting, catching-up, and stopped states.
 
