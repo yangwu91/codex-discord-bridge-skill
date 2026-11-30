@@ -28,20 +28,29 @@ foreach ($source in $sources.Values) {
 
 [void][IO.Directory]::CreateDirectory((Join-Path $Destination 'bin'))
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$access = [Security.AccessControl.AccessControlSections]::Access
+$privateDacl = "D:P(A;OICI;FA;;;$identity)"
 foreach ($name in @('private', 'state')) {
     $directory = [IO.Directory]::CreateDirectory((Join-Path $Destination $name))
     if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) {
         throw "Expected a local directory at $($directory.FullName)"
     }
-    $acl = New-Object Security.AccessControl.DirectorySecurity
-    $acl.SetAccessRuleProtection($true, $false)
-    $inherit = [Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit
-    $rule = [Security.AccessControl.FileSystemAccessRule]::new(
-        $identity, [Security.AccessControl.FileSystemRights]::FullControl, $inherit,
-        [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow
-    )
-    $acl.AddAccessRule($rule)
-    Set-Acl -LiteralPath $directory.FullName -AclObject $acl
+    $current = Get-Acl -LiteralPath $directory.FullName
+    $required = [Security.AccessControl.DirectorySecurity]::new()
+    $required.SetSecurityDescriptorSddlForm($privateDacl, $access)
+    # Automatic inheritance flags may differ even when the protected DACL grants identical access.
+    $currentRules = $current.GetSecurityDescriptorSddlForm($access) -replace '^D:[^(]*'
+    $requiredRules = $required.GetSecurityDescriptorSddlForm($access) -replace '^D:[^(]*'
+    if ($current.AreAccessRulesProtected -and $currentRules -ceq $requiredRules) {
+        continue
+    }
+
+    # Persist only the DACL so this does not require permission to change the SACL.
+    if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        $directory.SetAccessControl($required)
+    } else {
+        [IO.FileSystemAclExtensions]::SetAccessControl($directory, $required)
+    }
 }
 
 foreach ($name in $sources.Keys) {
@@ -51,7 +60,7 @@ foreach ($name in $sources.Keys) {
     try {
         [IO.File]::Copy($source, $temporary)
         if ([IO.File]::Exists($target)) {
-            [IO.File]::Replace($temporary, $target, $null)
+            [IO.File]::Replace($temporary, $target, [System.Management.Automation.Language.NullString]::Value)
         } else {
             [IO.File]::Move($temporary, $target)
         }
